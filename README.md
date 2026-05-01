@@ -1,131 +1,182 @@
-# Budget App
+<a id="readme-top"></a>
 
-Vite + React 프론트엔드와 Supabase 저장소를 사용하는 가계부 앱입니다. 현재 운영 방식은 Vercel의 Git 연동으로 프론트 배포를 처리하고, GitHub Actions는 코드 검증과 Supabase migration 반영을 담당하도록 분리되어 있습니다.
+<div align="center">
 
-## 현재 구조
+# 가계부
 
-```text
-budget-app/
-├─ .env.example
-├─ .github/
-│  └─ workflows/
-│     ├─ ci.yml
-│     └─ deploy.yml
-├─ scripts/
-│  └─ validate-env.mjs
-├─ src/
-│  ├─ BudgetTracker.jsx
-│  ├─ db.js
-│  └─ main.jsx
-├─ supabase/
-│  ├─ config.toml
-│  └─ migrations/
-│     └─ 20260408_create_budget_store.sql
-├─ vercel.json
-└─ package.json
+React, Vite, Supabase로 만든 개인용 모바일 가계부입니다.
+
+[![React][React.js]][React-url]
+[![Vite][Vite]][Vite-url]
+[![Supabase][Supabase]][Supabase-url]
+[![Vercel][Vercel]][Vercel-url]
+
+수입과 지출을 빠르게 기록하고, 월별 예산과 고정비를 한 화면에서 관리합니다.
+
+</div>
+
+## 목차
+
+- [프로젝트 소개](#프로젝트-소개)
+- [주요 기능](#주요-기능)
+- [기술 스택](#기술-스택)
+- [시작하기](#시작하기)
+- [환경변수](#환경변수)
+- [사용 방법](#사용-방법)
+- [데이터 구조](#데이터-구조)
+- [운영 방식](#운영-방식)
+- [로드맵](#로드맵)
+
+## 프로젝트 소개
+
+이 저장소는 개인 지출 관리를 위해 만든 가계부 웹앱입니다. 모바일 화면에서 반복적으로 쓰기 편하도록 내역 추가, 달력 보기, 고정비 관리, 예산 관리, CSV 내보내기를 한 앱 안에 모았습니다.
+
+최근 개선으로 다크모드 가독성, iOS 날짜 입력 크기, Supabase 저장 실패 시 로컬 백업 fallback도 보강했습니다.
+
+<p align="right">(<a href="#readme-top">맨 위로</a>)</p>
+
+## 주요 기능
+
+- 수입/지출 내역 추가, 수정, 삭제
+- 달력 기반 일별 내역 확인
+- 선택 날짜 기준 빠른 내역 추가
+- 월별 수입, 지출, 잔액 요약
+- 고정비 등록 및 이번 달 자동 반영
+- 카테고리별 지출 통계와 도넛 차트
+- 월별 예산 설정 및 전월 예산 복사
+- 검색, 카테고리, 반복 여부, 날짜, 금액 범위 필터
+- 월 전체 또는 필터 결과 CSV 내보내기
+- 라이트/다크 모드
+- Supabase 저장 실패 시 localStorage 백업 저장
+
+<p align="right">(<a href="#readme-top">맨 위로</a>)</p>
+
+## 기술 스택
+
+- React 18
+- Vite 5
+- Supabase JS
+- Supabase PostgreSQL
+- Vercel
+- GitHub Actions
+
+<p align="right">(<a href="#readme-top">맨 위로</a>)</p>
+
+## 시작하기
+
+### 사전 준비
+
+- Node.js 20 이상
+- npm 10 이상 권장
+- Supabase 프로젝트
+
+### 설치
+
+1. 저장소를 클론합니다.
+
+```bash
+git clone https://github.com/dlaghwns6857/budget-tracker.git
+cd budget-tracker
 ```
 
-## 이번에 반영된 UI 변경
+2. 의존성을 설치합니다.
 
-- 내역 추가 모달 하단 버튼을 2개로 분리했습니다.
-- 왼쪽 `추가`는 저장 후 모달을 닫습니다.
-- 오른쪽 `계속입력`은 저장 후 모달을 유지합니다.
-- `계속입력` 동작 시:
-  - 날짜 유지
-  - 지출/수입 탭 유지
-  - 카테고리만 `선택`으로 초기화
-  - 금액, 메모 초기화
-  - 금액 입력칸에 자동 포커스
-- 저장 중에는 버튼과 닫기 동작을 비활성화하고 `저장 중...` 상태를 표시합니다.
+```bash
+npm install
+```
 
-## 환경변수 관리 원칙
+3. 환경변수 파일을 준비합니다.
 
-클라이언트에 들어가는 값과 GitHub Actions 전용 비밀값을 분리합니다.
+```bash
+cp .env.example .env.local
+```
 
-### 로컬 `.env.local`
+4. 개발 서버를 실행합니다.
+
+```bash
+npm run dev
+```
+
+<p align="right">(<a href="#readme-top">맨 위로</a>)</p>
+
+## 환경변수
+
+로컬 개발에는 `.env.local`이 필요합니다.
 
 ```bash
 VITE_SUPABASE_URL=https://your-project-ref.supabase.co
 VITE_SUPABASE_ANON_KEY=your-public-anon-key
 ```
 
-### GitHub Secrets
+GitHub Actions에서 Supabase migration을 반영하려면 저장소 Secrets에 아래 값이 필요합니다.
 
-다음 항목을 GitHub 저장소의 `Settings > Secrets and variables > Actions`에 등록합니다.
-
-- `SUPABASE_PROJECT_ID`
-- `SUPABASE_DB_PASSWORD`
-- `SUPABASE_ACCESS_TOKEN`
-
-추가로 Vercel 프로젝트 설정에는 아래 두 값을 등록합니다.
-
-- `VITE_SUPABASE_URL`
-- `VITE_SUPABASE_ANON_KEY`
-
-이 구조를 쓰면 코드에는 키를 하드코딩하지 않고, 데이터베이스 자동화는 GitHub에서, 프론트 배포는 Vercel에서 안정적으로 나눠 관리할 수 있습니다.
-
-## 로컬 개발 시작
-
-### 사전 준비
-
-- Node.js 20 이상
-- npm 10 이상 권장
-- Supabase 프로젝트 또는 테스트용 Supabase 인스턴스
-
-### 1. 의존성 설치
-
-```bash
-npm install
+```text
+SUPABASE_PROJECT_ID
+SUPABASE_DB_PASSWORD
+SUPABASE_ACCESS_TOKEN
 ```
 
-### 2. 환경변수 준비
+Vercel 배포 환경에는 아래 값을 등록합니다.
 
-```bash
-cp .env.example .env.local
+```text
+VITE_SUPABASE_URL
+VITE_SUPABASE_ANON_KEY
 ```
 
-실제로는 `.env.example` 전체를 복사한 뒤, 최소한 아래 두 개는 반드시 채워야 합니다.
+<p align="right">(<a href="#readme-top">맨 위로</a>)</p>
 
-```bash
-VITE_SUPABASE_URL=...
-VITE_SUPABASE_ANON_KEY=...
+## 사용 방법
+
+### 홈
+
+- 현재 월의 수입, 지출, 잔액을 확인합니다.
+- 달력에서 날짜를 누르면 해당 날짜의 내역만 볼 수 있습니다.
+- `내역 추가` 또는 플로팅 버튼으로 새 거래를 입력합니다.
+
+### 내역
+
+- 검색어, 카테고리, 반복 여부, 날짜 범위, 금액 범위로 필터링합니다.
+- 필터 결과가 있으면 `CSV` 버튼으로 해당 결과만 내보낼 수 있습니다.
+
+### 통계
+
+- 6개월 수입/지출 추세를 확인합니다.
+- 카테고리별 지출 비율과 예산 사용 현황을 확인합니다.
+
+### 설정
+
+- 라이트/다크 모드를 전환합니다.
+- 고정비, 카테고리, 월별 예산을 관리합니다.
+- 거래 내역 초기화를 실행할 수 있습니다.
+
+<p align="right">(<a href="#readme-top">맨 위로</a>)</p>
+
+## 데이터 구조
+
+현재 앱은 Supabase의 `budget_store` 테이블에 key-value 형태로 데이터를 저장합니다.
+
+```text
+budget_store
+├─ transactions
+├─ recurring
+├─ expense-cats
+├─ income-cats
+├─ budgets
+└─ cat-colors
 ```
 
-### 3. 개발 서버 실행
+Supabase 설정이 없거나 원격 저장에 실패하면 localStorage를 fallback 저장소로 사용합니다. 원격 저장이 성공해도 최신 데이터를 localStorage에 함께 백업합니다.
 
-```bash
-npm run dev
-```
+<p align="right">(<a href="#readme-top">맨 위로</a>)</p>
 
-## Supabase 운영 방식
-
-### 로컬에서 migration 추가
-
-```bash
-supabase migration new add_some_feature
-```
-
-생성된 SQL 파일을 `supabase/migrations/` 아래에서 수정합니다.
-
-### 원격 DB에 반영
-
-로컬에서 직접 반영할 때:
-
-```bash
-supabase link --project-ref <your-project-ref>
-supabase db push
-```
-
-운영에서는 기본적으로 `main` 브랜치에 push하면 GitHub Actions가 migration을 반영하고, 같은 push를 감지한 Vercel이 프론트를 배포합니다.
-
-## 운영 자동화 흐름
+## 운영 방식
 
 ### CI
 
 `.github/workflows/ci.yml`
 
-- PR / main push 시 실행
-- 필수 클라이언트 환경변수 검사
+- PR 또는 `main` push 시 실행
+- 클라이언트 환경변수 검사
 - Vite 빌드 검증
 
 ### Supabase Migration Sync
@@ -135,58 +186,35 @@ supabase db push
 - `main` push 또는 수동 실행 시 동작
 - Supabase CLI로 migration 반영
 
-즉, 기본 운영 플로우는 아래처럼 단순화됩니다.
+### 배포
 
-1. 기능 개발
-2. migration 포함 커밋
-3. GitHub push
-4. Actions가 migration 반영
-5. Vercel Git 연동이 production 배포
+- 프론트엔드는 Vercel Git integration으로 배포합니다.
+- DB migration은 GitHub Actions에서 관리합니다.
 
-## Vercel 연결 방식
+<p align="right">(<a href="#readme-top">맨 위로</a>)</p>
 
-이 저장소는 `vercel.json`과 GitHub Actions를 함께 둡니다.
+## 로드맵
 
-- `vercel.json`: 빌드 방식과 출력 폴더를 코드로 관리
-- `deploy.yml`: Supabase migration을 GitHub에서 관리
+- [x] 다크모드 달력 가독성 개선
+- [x] iOS 날짜 입력 크기 조정
+- [x] Supabase 저장 실패 시 로컬 백업 fallback
+- [x] 필터 결과 CSV 내보내기
+- [ ] 카드사 CSV 가져오기
+- [ ] 자동 카테고리 분류 규칙
+- [ ] 백업/복원 JSON
+- [ ] 데이터 테이블 정규화
 
-권장 설정:
+<p align="right">(<a href="#readme-top">맨 위로</a>)</p>
 
-1. Vercel에서 이 GitHub 저장소를 연결합니다.
-2. Project Settings에서 Environment Variables에도 `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`를 등록합니다.
-3. 실제 프론트 배포는 Vercel Git integration 하나만 메인으로 사용합니다.
+## 참고
 
-현재 예시는 `Vercel 배포 + GitHub migration` 분리형입니다. 이 구성이 중복 배포와 `.vercel` 충돌을 피하기 가장 쉽습니다.
+README 구성은 [Best-README-Template](https://github.com/othneildrew/Best-README-Template)의 섹션 흐름을 참고했습니다.
 
-## 팀 온보딩 체크리스트
-
-새 팀원이 합류하면 아래 순서로 끝납니다.
-
-1. 저장소 clone
-2. `npm install`
-3. `.env.local` 생성 후 `VITE_SUPABASE_*` 입력
-4. 필요하면 Supabase CLI 로그인
-5. `npm run dev` 실행
-6. migration이 필요하면 `supabase migration new ...` 후 PR 생성
-
-## 데이터 저장 구조
-
-현재 앱은 `budget_store` 테이블에 key-value 형태로 저장합니다.
-
-예시 키:
-
-- `transactions`
-- `recurring`
-- `expense-cats`
-- `income-cats`
-- `budgets`
-- `cat-colors`
-
-이 구조는 빠르게 운영하기에는 단순하지만, 장기적으로는 사용자별 정규화 테이블로 분리하는 것이 맞습니다.
-
-## 추천 다음 단계
-
-1. Supabase Auth 도입 후 사용자별 데이터 분리
-2. `budget_store`를 `transactions`, `budgets`, `categories` 테이블로 정규화
-3. PR 단위 Preview 배포와 production 배포를 분리
-4. 테스트 러너 추가 후 폼 저장 흐름에 대한 UI 테스트 작성
+[React.js]: https://img.shields.io/badge/React-20232A?style=for-the-badge&logo=react&logoColor=61DAFB
+[React-url]: https://reactjs.org/
+[Vite]: https://img.shields.io/badge/Vite-646CFF?style=for-the-badge&logo=vite&logoColor=white
+[Vite-url]: https://vitejs.dev/
+[Supabase]: https://img.shields.io/badge/Supabase-3FCF8E?style=for-the-badge&logo=supabase&logoColor=white
+[Supabase-url]: https://supabase.com/
+[Vercel]: https://img.shields.io/badge/Vercel-000000?style=for-the-badge&logo=vercel&logoColor=white
+[Vercel-url]: https://vercel.com/
