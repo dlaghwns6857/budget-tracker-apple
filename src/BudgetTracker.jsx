@@ -229,6 +229,84 @@ const normalizeBudgetMap = (buds = {}) => Object.fromEntries(
 const isActualExpense = (tx) =>
   tx.type === "expense" && (tx.mainCategory || findMainBySubCategory(tx.category)) !== "자산이동·충전";
 
+const IGNORE_ORDER_LINES = [
+  "주문상세", "결제금액", "배달 완료", "주문 완료", "영수증", "리뷰 쓰기", "재주문하기",
+  "배달팁 무료", "오픈 전 가게예요", "주소에서 먼 가게예요", "리뷰이벤트", "혜택 받음"
+];
+const moneyPattern = /(\d{1,3}(?:,\d{3})+|\d+)\s*원/g;
+const shortDatePattern = /^(\d{1,2})\s*\.\s*(\d{1,2})(?:\s*\([^)]*\))?/;
+const fullDatePattern = /(\d{4})-(\d{2})-(\d{2})/;
+
+const cleanOrderLine = (line) => String(line || "")
+  .replace(/[·•]+/g, " ")
+  .replace(/…|\.{2,}/g, "")
+  .replace(/\s+/g, " ")
+  .trim();
+
+const isIgnoredOrderLine = (line) => {
+  const cleaned = cleanOrderLine(line);
+  return !cleaned || IGNORE_ORDER_LINES.some((keyword) => cleaned.includes(keyword));
+};
+
+const parseMoneyValues = (text) =>
+  Array.from(String(text || "").matchAll(moneyPattern)).map((m) => Number(m[1].replace(/,/g, "")));
+
+const stripMoney = (text) => cleanOrderLine(String(text || "").replace(moneyPattern, ""));
+
+const parseOrderText = (rawText, fallbackYear) => {
+  const lines = String(rawText || "")
+    .split(/\r?\n/)
+    .map(cleanOrderLine)
+    .filter(Boolean);
+  const dateIndexes = lines
+    .map((line, index) => ({ line, index }))
+    .filter(({ line }) => shortDatePattern.test(line) || fullDatePattern.test(line));
+
+  return dateIndexes.map(({ line, index }, orderIndex) => {
+    const nextIndex = dateIndexes[orderIndex + 1]?.index ?? lines.length;
+    const store = cleanOrderLine(lines[index - 1] || "배달 주문");
+    const full = line.match(fullDatePattern);
+    const short = line.match(shortDatePattern);
+    const year = full ? Number(full[1]) : fallbackYear;
+    const monthNum = full ? Number(full[2]) : Number(short?.[1] || 1);
+    const dayNum = full ? Number(full[3]) : Number(short?.[2] || 1);
+    const date = `${year}-${String(monthNum).padStart(2, "0")}-${String(dayNum).padStart(2, "0")}`;
+    const block = lines.slice(index + 1, nextIndex);
+    const amounts = parseMoneyValues(block.join(" "));
+    const amount = amounts[amounts.length - 1] || 0;
+    const menuParts = block
+      .filter((part) => !isIgnoredOrderLine(part))
+      .map(stripMoney)
+      .filter(Boolean)
+      .filter((part) => !/^[A-Z]$/.test(part));
+    const menu = menuParts[0] || "주문 메뉴";
+
+    return {
+      id: genId(),
+      type: "expense",
+      amount,
+      mainCategory: "식비",
+      subCategory: "배달",
+      category: "배달",
+      date,
+      memo: `${store} / ${menu}`,
+      store,
+      menu,
+    };
+  }).filter((item) => item.amount > 0 && item.date);
+};
+
+const evaluateAmountExpression = (expr) => {
+  const normalized = String(expr || "").replace(/,/g, "").replace(/\s+/g, "");
+  if (!/^[0-9+\-*/().]+$/.test(normalized)) return null;
+  try {
+    const value = Function(`"use strict"; return (${normalized})`)();
+    return Number.isFinite(value) && value > 0 ? Math.round(value) : null;
+  } catch {
+    return null;
+  }
+};
+
 // ─── Storage Helper (Supabase) ──────────────────────────────────
 import { load, save } from './db.js';
 
@@ -592,6 +670,7 @@ export default function BudgetTracker() {
   const [showRecModal, setShowRecModal] = useState(false);
   const [showCatModal, setShowCatModal] = useState(false);
   const [showBudgetModal, setShowBudgetModal] = useState(false);
+  const [showImportModal, setShowImportModal] = useState(false);
   const [editTx, setEditTx] = useState(null);
   const [editRec, setEditRec] = useState(null);
   const [searchQ, setSearchQ] = useState("");
@@ -612,6 +691,11 @@ export default function BudgetTracker() {
   const [fCat, setFCat] = useState("");
   const [fDate, setFDate] = useState(today());
   const [fMemo, setFMemo] = useState("");
+  const [showCalc, setShowCalc] = useState(false);
+  const [calcExpr, setCalcExpr] = useState("");
+  // Order import
+  const [importText, setImportText] = useState("");
+  const [importItems, setImportItems] = useState([]);
   // Recurring form
   const [rType, setRType] = useState("expense");
   const [rAmount, setRAmount] = useState("");
@@ -1041,6 +1125,49 @@ export default function BudgetTracker() {
     setMaxAmt("");
   };
 
+  const openImportOrders = () => {
+    setImportText("");
+    setImportItems([]);
+    setShowImportModal(true);
+  };
+
+  const parseImportOrders = () => {
+    const fallbackYear = Number(month.slice(0, 4)) || new Date().getFullYear();
+    const parsed = parseOrderText(importText, fallbackYear);
+    setImportItems(parsed);
+    setToast({ message: parsed.length ? `${parsed.length}건을 찾았어요. 확인 후 저장해주세요.` : "인식된 주문이 없어요. 텍스트를 조금 더 포함해 붙여넣어주세요." });
+  };
+
+  const updateImportItem = (id, patch) => {
+    setImportItems(items => items.map(item => item.id === id ? { ...item, ...patch, category: patch.subCategory || item.subCategory } : item));
+  };
+
+  const saveImportedOrders = () => {
+    if (!importItems.length) return;
+    const existingKeys = new Set(transactions.map(t => `${t.date}|${t.amount}|${t.memo || ""}`));
+    const nextItems = importItems
+      .map(item => ({ ...item, id: genId(), isRecurring: false }))
+      .filter(item => !existingKeys.has(`${item.date}|${item.amount}|${item.memo || ""}`));
+    if (!nextItems.length) {
+      setToast({ message: "이미 등록된 주문으로 보여요." });
+      return;
+    }
+    saveTx([...transactions, ...nextItems].sort((a, b) => b.date.localeCompare(a.date)));
+    setShowImportModal(false);
+    setToast({ message: `${nextItems.length}건을 가계부에 추가했어요.` });
+  };
+
+  const applyCalculator = () => {
+    const result = evaluateAmountExpression(calcExpr);
+    if (!result) {
+      setToast({ message: "계산식을 확인해주세요." });
+      return;
+    }
+    setFAmount(String(result));
+    setCalcExpr("");
+    setShowCalc(false);
+  };
+
   // [BUG FIX] CSV 메모 필드 쉼표/따옴표 이스케이프
   const exportCSV = (targetTxs = monthTxs, suffix = month) => {
     const exportTxs = Array.isArray(targetTxs) ? targetTxs : monthTxs;
@@ -1239,6 +1366,11 @@ export default function BudgetTracker() {
               <Icon d={Icons.plus} size={18} /> 내역 추가
             </span>
           </button>
+          <button onClick={openImportOrders} style={S.btn("rgba(74,144,226,0.9)")}>
+            주문 붙여넣기
+          </button>
+        </div>
+        <div style={{ display: "grid", gridTemplateColumns: "1fr", gap: 10, margin: "10px 20px 0" }}>
           <button onClick={openAddRec} style={S.btn("rgba(180,122,255,0.8)")}>
             <span style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 6 }}>
               <Icon d={Icons.repeat} size={18} /> 고정비
@@ -1320,11 +1452,14 @@ export default function BudgetTracker() {
         }
       </div>
       <div style={{ padding: "16px 20px" }}>
+        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
         <button onClick={openAddTx} style={S.btn()}>
           <span style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 6 }}>
             <Icon d={Icons.plus} size={18} /> 내역 추가
           </span>
         </button>
+        <button onClick={openImportOrders} style={S.btn("rgba(74,144,226,0.9)")}>주문 붙여넣기</button>
+        </div>
       </div>
     </>
   );
@@ -1577,6 +1712,43 @@ export default function BudgetTracker() {
       {/* [NEW] Toast */}
       <Toast toast={toast} onHide={hideToast} />
 
+      <Modal open={showImportModal} onClose={() => setShowImportModal(false)} title="주문내역 붙여넣기">
+        <Field label="주문내역 텍스트">
+          <textarea
+            style={{ ...S.input, minHeight: 160, resize: "vertical" }}
+            placeholder={"배민/쿠팡이츠 주문내역 텍스트를 붙여넣으세요.\n\n이삭토스트 통영죽림점\n4. 30 (목)\n에그토스트 팩 1개\n결제금액\n74,300원 K 11,500원"}
+            value={importText}
+            onChange={e => setImportText(e.target.value)}
+          />
+        </Field>
+        <button onClick={parseImportOrders} style={S.btn()}>분석하기</button>
+
+        {importItems.length > 0 && (
+          <div style={{ marginTop: 18 }}>
+            <div style={{ ...S.cardTitle, marginBottom: 10 }}>미리보기</div>
+            {importItems.map((item) => (
+              <div key={item.id} style={{ padding: "12px 0", borderBottom: "1px solid var(--border-soft)" }}>
+                <input style={{ ...S.input, marginBottom: 8 }} value={item.store} onChange={e => updateImportItem(item.id, { store: e.target.value, memo: `${e.target.value} / ${item.menu}` })} />
+                <input style={{ ...S.input, marginBottom: 8 }} value={item.menu} onChange={e => updateImportItem(item.id, { menu: e.target.value, memo: `${item.store} / ${e.target.value}` })} />
+                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8, marginBottom: 8 }}>
+                  <input style={S.dateInput()} type="date" value={item.date} onChange={e => updateImportItem(item.id, { date: e.target.value })} />
+                  <AmountInput style={S.input} value={String(item.amount)} onChange={v => updateImportItem(item.id, { amount: Number(v) || 0 })} />
+                </div>
+                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
+                  <select style={S.select} value={item.mainCategory} onChange={e => updateImportItem(item.id, { mainCategory: e.target.value, subCategory: getExpenseSubCategories(e.target.value)[0], category: getExpenseSubCategories(e.target.value)[0] })}>
+                    {EXPENSE_MAIN_CATEGORIES.map(c => <option key={c} value={c} style={{ color: "#000" }}>{c}</option>)}
+                  </select>
+                  <select style={S.select} value={item.subCategory} onChange={e => updateImportItem(item.id, { subCategory: e.target.value, category: e.target.value })}>
+                    {getExpenseSubCategories(item.mainCategory).map(c => <option key={c} value={c} style={{ color: "#000" }}>{c}</option>)}
+                  </select>
+                </div>
+              </div>
+            ))}
+            <button onClick={saveImportedOrders} style={{ ...S.btn(), marginTop: 14 }}>미리보기 저장</button>
+          </div>
+        )}
+      </Modal>
+
       {/* ── Transaction Modal ── */}
       <Modal open={showTxModal} onClose={() => !isSubmittingTx && setShowTxModal(false)} title={editTx ? "내역 수정" : "내역 추가"} disableClose={isSubmittingTx}>
         <div style={{ display: "flex", gap: 8, marginBottom: 16 }}>
@@ -1591,6 +1763,15 @@ export default function BudgetTracker() {
         <Field label="금액">
           {/* [NEW] 자동 콤마 AmountInput */}
           <AmountInput style={S.input} value={fAmount} onChange={setFAmount} inputRef={amountInputRef} disabled={isSubmittingTx} />
+          <button onClick={() => setShowCalc(v => !v)} type="button" style={{ ...S.btnGhost, fontSize: 12, color: "var(--accent)", marginTop: 6, padding: 0 }}>
+            계산기
+          </button>
+          {showCalc && (
+            <div style={{ display: "grid", gridTemplateColumns: "1fr auto", gap: 8, marginTop: 8 }}>
+              <input style={S.input} placeholder="예: 11500+3000" value={calcExpr} onChange={e => setCalcExpr(e.target.value)} />
+              <button onClick={applyCalculator} type="button" style={{ ...S.btnSm(), padding: "0 14px" }}>적용</button>
+            </div>
+          )}
         </Field>
         {fType === "expense" && (
           <Field label="대분류">
