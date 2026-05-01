@@ -38,7 +38,7 @@ export async function load(key, fallback) {
       .eq('key', key)
       .single()
 
-    if (error || !data) return fallback
+    if (error || !data) return loadLocal(key, fallback)
     return data.value
   } catch {
     return loadLocal(key, fallback)
@@ -48,7 +48,7 @@ export async function load(key, fallback) {
 export async function save(key, val) {
   if (!hasSupabaseConfig) {
     saveLocal(key, val)
-    return
+    return { storage: 'local' }
   }
 
   const { error } = await supabase
@@ -56,8 +56,12 @@ export async function save(key, val) {
     .upsert({ key, value: val, updated_at: new Date().toISOString() })
 
   if (error) {
-    throw error
+    saveLocal(key, val)
+    return { storage: 'local', error }
   }
+
+  saveLocal(key, val)
+  return { storage: 'remote' }
 }
 
 export default supabase

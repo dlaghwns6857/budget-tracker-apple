@@ -551,7 +551,11 @@ export default function BudgetTracker() {
         memo: r.memo || "", isRecurring: true, recurringId: r.id
       }));
       const updated = [...prev, ...newTxs];
-      save(STORAGE_KEYS.transactions, updated).catch((error) => {
+      save(STORAGE_KEYS.transactions, updated).then((result) => {
+        if (result?.storage === "local" && result.error) {
+          setToast({ message: "고정비 자동 반영이 이 기기에 저장됐어요. 네트워크가 돌아오면 다시 저장해주세요." });
+        }
+      }).catch((error) => {
         console.error("Recurring auto-apply save error:", error);
         setTransactions(prev);
         setToast({ message: "고정비 자동 반영 저장에 실패했어요. 네트워크를 확인해주세요." });
@@ -564,30 +568,39 @@ export default function BudgetTracker() {
   const showSaveError = useCallback((label) => {
     setToast({ message: `${label} 저장에 실패했어요. 네트워크를 확인해주세요.` });
   }, []);
+  const showLocalBackupNotice = useCallback((label) => {
+    setToast({ message: `${label}이 서버 대신 이 기기에 저장됐어요. 네트워크가 돌아오면 다시 저장해주세요.` });
+  }, []);
 
   const saveTx = useCallback((txs) => {
     const rollback = transactions;
     setTransactions(txs);
-    save(STORAGE_KEYS.transactions, txs).catch((error) => {
+    save(STORAGE_KEYS.transactions, txs).then((result) => {
+      if (result?.storage === "local" && result.error) showLocalBackupNotice("거래 내역");
+    }).catch((error) => {
       console.error("Transaction save error:", error);
       setTransactions(rollback);
       showSaveError("거래 내역");
     });
-  }, [transactions, showSaveError]);
+  }, [transactions, showLocalBackupNotice, showSaveError]);
   const saveRec = useCallback((recs) => {
     const rollback = recurring;
     setRecurring(recs);
-    save(STORAGE_KEYS.recurring, recs).catch((error) => {
+    save(STORAGE_KEYS.recurring, recs).then((result) => {
+      if (result?.storage === "local" && result.error) showLocalBackupNotice("고정비");
+    }).catch((error) => {
       console.error("Recurring save error:", error);
       setRecurring(rollback);
       showSaveError("고정비");
     });
-  }, [recurring, showSaveError]);
+  }, [recurring, showLocalBackupNotice, showSaveError]);
   const saveCats = useCallback((type, cats) => {
     if (type === "expense") {
       const rollback = expCats;
       setExpCats(cats);
-      save(STORAGE_KEYS.expenseCategories, cats).catch((error) => {
+      save(STORAGE_KEYS.expenseCategories, cats).then((result) => {
+        if (result?.storage === "local" && result.error) showLocalBackupNotice("카테고리");
+      }).catch((error) => {
         console.error("Expense category save error:", error);
         setExpCats(rollback);
         showSaveError("카테고리");
@@ -596,31 +609,37 @@ export default function BudgetTracker() {
     else {
       const rollback = incCats;
       setIncCats(cats);
-      save(STORAGE_KEYS.incomeCategories, cats).catch((error) => {
+      save(STORAGE_KEYS.incomeCategories, cats).then((result) => {
+        if (result?.storage === "local" && result.error) showLocalBackupNotice("카테고리");
+      }).catch((error) => {
         console.error("Income category save error:", error);
         setIncCats(rollback);
         showSaveError("카테고리");
       });
     }
-  }, [expCats, incCats, showSaveError]);
+  }, [expCats, incCats, showLocalBackupNotice, showSaveError]);
   const saveColors = useCallback((cols) => {
     const rollback = catColors;
     setCatColors(cols);
-    save(STORAGE_KEYS.categoryColors, cols).catch((error) => {
+    save(STORAGE_KEYS.categoryColors, cols).then((result) => {
+      if (result?.storage === "local" && result.error) showLocalBackupNotice("카테고리 색상");
+    }).catch((error) => {
       console.error("Category color save error:", error);
       setCatColors(rollback);
       showSaveError("카테고리 색상");
     });
-  }, [catColors, showSaveError]);
+  }, [catColors, showLocalBackupNotice, showSaveError]);
   const saveBudgets = useCallback((buds) => {
     const rollback = budgets;
     setBudgets(buds);
-    save(STORAGE_KEYS.budgets, buds).catch((error) => {
+    save(STORAGE_KEYS.budgets, buds).then((result) => {
+      if (result?.storage === "local" && result.error) showLocalBackupNotice("예산");
+    }).catch((error) => {
       console.error("Budget save error:", error);
       setBudgets(rollback);
       showSaveError("예산");
     });
-  }, [budgets, showSaveError]);
+  }, [budgets, showLocalBackupNotice, showSaveError]);
 
   useEffect(() => {
     if (!loaded) return;
@@ -730,7 +749,8 @@ export default function BudgetTracker() {
 
     try {
       setTransactions(nextTxs);
-      await save(STORAGE_KEYS.transactions, nextTxs);
+      const result = await save(STORAGE_KEYS.transactions, nextTxs);
+      if (result?.storage === "local" && result.error) showLocalBackupNotice("거래 내역");
 
       if (editTx || !keepOpen) {
         setShowTxModal(false);
