@@ -157,6 +157,7 @@ const S = {
   btnSm: (bg = "rgba(45,199,176,0.1)", c = "#2DC7B0") => ({ background: bg, color: c, border: "none", borderRadius: 8, padding: "6px 14px", fontSize: 13, fontWeight: 600, cursor: "pointer", transition: "all .2s" }),
   btnGhost: { background: "none", border: "none", color: "var(--text-muted)", cursor: "pointer", padding: 6, display: "flex", alignItems: "center" },
   input: { width: "100%", padding: "12px 14px", background: "var(--input-bg)", border: "1px solid var(--border-soft)", borderRadius: 10, color: "var(--text)", fontSize: 15, outline: "none", boxSizing: "border-box", transition: "border-color .2s" },
+  dateInput: (compact = false) => ({ width: "100%", minWidth: 0, maxWidth: "100%", height: compact ? 40 : 46, padding: compact ? "8px 10px" : "12px 14px", background: "var(--input-bg)", border: "1px solid var(--border-soft)", borderRadius: 10, color: "var(--text)", fontSize: compact ? 13 : 15, lineHeight: 1.2, outline: "none", boxSizing: "border-box", appearance: "none", WebkitAppearance: "none", colorScheme: "light dark" }),
   select: { width: "100%", padding: "12px 14px", background: "var(--input-bg)", border: "1px solid var(--border-soft)", borderRadius: 10, color: "var(--text)", fontSize: 15, outline: "none", boxSizing: "border-box", appearance: "none" },
   label: { fontSize: 13, color: "var(--text-sub)", fontWeight: 600, marginBottom: 6, display: "block" },
   tag: (bg) => ({ display: "inline-block", padding: "3px 10px", borderRadius: 6, fontSize: 12, fontWeight: 600, background: bg || "rgba(45,199,176,0.1)", color: "var(--text)" }),
@@ -1116,9 +1117,9 @@ export default function BudgetTracker() {
           <option value="exclude" style={{ color: "#000" }}>일반 내역만</option>
         </select>
       </div>
-      <div style={{ padding: "8px 20px 0", display: "grid", gridTemplateColumns: "1fr 1fr auto", gap: 8, alignItems: "center" }}>
-        <input style={S.input} type="date" value={dateFrom} onChange={e => setDateFrom(e.target.value)} />
-        <input style={S.input} type="date" value={dateTo} onChange={e => setDateTo(e.target.value)} />
+      <div style={{ padding: "8px 20px 0", display: "grid", gridTemplateColumns: "minmax(0, 1fr) minmax(0, 1fr) auto", gap: 8, alignItems: "center" }}>
+        <input style={S.dateInput(true)} type="date" value={dateFrom} onChange={e => setDateFrom(e.target.value)} />
+        <input style={S.dateInput(true)} type="date" value={dateTo} onChange={e => setDateTo(e.target.value)} />
         {(searchQ || filterType !== "all" || filterCategory !== "all" || filterRecurring !== "all" || dateFrom || dateTo || minAmt || maxAmt) && (
           <button onClick={clearListFilters} style={{ ...S.btnSm("var(--input-bg)", "var(--text-sub)"), padding: "12px 14px", whiteSpace: "nowrap" }}>
             초기화
@@ -1428,7 +1429,7 @@ export default function BudgetTracker() {
         </Field>
         <Field label="날짜">
           <input
-            style={{ ...S.input, minWidth: 0, maxWidth: "100%" }}
+            style={S.dateInput()}
             type="date"
             value={fDate}
             onChange={e => setFDate(e.target.value)}
