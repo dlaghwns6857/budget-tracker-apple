@@ -342,7 +342,7 @@ function Calendar({ month, transactions, onDateClick, selectedDate }) {
     <div style={{ margin: "12px 20px", background: "var(--bg-surface)", borderRadius: 16, border: "1px solid var(--border-soft)", overflow: "hidden", boxShadow: "0 1px 2px rgba(0,0,0,0.04)" }}>
       <div style={{ display: "grid", gridTemplateColumns: "repeat(7, 1fr)", borderBottom: "1px solid rgba(0,0,0,0.05)" }}>
         {dayLabels.map((l, i) => (
-          <div key={i} style={{ textAlign: "center", padding: "10px 0 8px", fontSize: 11, fontWeight: 600, color: i === 0 ? "#F24565" : i === 6 ? "#4A90E2" : "rgba(31,35,48,0.35)" }}>{l}</div>
+          <div key={i} style={{ textAlign: "center", padding: "10px 0 8px", fontSize: 11, fontWeight: 600, color: i === 0 ? "#F24565" : i === 6 ? "#4A90E2" : "var(--text-muted)" }}>{l}</div>
         ))}
       </div>
       {weeks.map((wk, wi) => (
@@ -364,7 +364,7 @@ function Calendar({ month, transactions, onDateClick, selectedDate }) {
                 }}>
                 <div style={{
                   fontSize: 13, fontWeight: isToday || isSelected ? 700 : 400, marginBottom: 4,
-                  color: isSelected ? "#2DC7B0" : isToday ? "#2DC7B0" : dayOfWeek === 0 ? "#F24565" : dayOfWeek === 6 ? "#4A90E2" : "rgba(31,35,48,0.58)",
+                  color: isSelected ? "#2DC7B0" : isToday ? "#2DC7B0" : dayOfWeek === 0 ? "#F24565" : dayOfWeek === 6 ? "#4A90E2" : "var(--text-sub)",
                 }}>
                   {isToday
                     ? <span style={{ background: "#2DC7B0", color: "#FFFFFF", borderRadius: "50%", width: 22, height: 22, display: "inline-flex", alignItems: "center", justifyContent: "center", fontSize: 12, fontWeight: 700 }}>{d}</span>
