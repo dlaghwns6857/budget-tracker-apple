@@ -359,7 +359,7 @@ const S = {
   tag: (bg) => ({ display: "inline-block", padding: "3px 10px", borderRadius: 6, fontSize: 12, fontWeight: 600, background: bg || "rgba(45,199,176,0.1)", color: "var(--text)" }),
   divider: { height: 1, background: "var(--border-soft)", margin: "12px 0" },
   modalOverlay: { position: "fixed", inset: 0, background: "var(--overlay-bg)", backdropFilter: "blur(8px)", zIndex: 200, display: "flex", alignItems: "flex-end", justifyContent: "center" },
-  modalContent: { background: "var(--bg-surface)", borderRadius: "20px 20px 0 0", width: "100%", maxWidth: 520, maxHeight: "85vh", overflow: "auto", padding: "24px 20px 40px" },
+  modalContent: { background: "var(--bg-surface)", borderRadius: "20px 20px 0 0", width: "100%", maxWidth: 520, maxHeight: "85vh", overflowY: "auto", overscrollBehavior: "contain", WebkitOverflowScrolling: "touch", padding: "24px 20px 40px" },
   empty: { textAlign: "center", padding: "40px 20px", color: "var(--text-muted)", fontSize: 14 },
 };
 
@@ -720,6 +720,41 @@ export default function BudgetTracker() {
     document.documentElement.setAttribute("data-theme", themeMode);
     localStorage.setItem(THEME_KEY, themeMode);
   }, [themeMode]);
+
+  useEffect(() => {
+    const isModalOpen = showTxModal || showRecModal || showCatModal || showBudgetModal || showImportModal;
+    if (!isModalOpen || typeof document === "undefined") return;
+
+    const scrollY = window.scrollY;
+    const previousBody = {
+      position: document.body.style.position,
+      top: document.body.style.top,
+      left: document.body.style.left,
+      right: document.body.style.right,
+      width: document.body.style.width,
+      overflow: document.body.style.overflow,
+    };
+    const previousHtmlOverflow = document.documentElement.style.overflow;
+
+    document.body.style.position = "fixed";
+    document.body.style.top = `-${scrollY}px`;
+    document.body.style.left = "0";
+    document.body.style.right = "0";
+    document.body.style.width = "100%";
+    document.body.style.overflow = "hidden";
+    document.documentElement.style.overflow = "hidden";
+
+    return () => {
+      document.body.style.position = previousBody.position;
+      document.body.style.top = previousBody.top;
+      document.body.style.left = previousBody.left;
+      document.body.style.right = previousBody.right;
+      document.body.style.width = previousBody.width;
+      document.body.style.overflow = previousBody.overflow;
+      document.documentElement.style.overflow = previousHtmlOverflow;
+      window.scrollTo(0, scrollY);
+    };
+  }, [showTxModal, showRecModal, showCatModal, showBudgetModal, showImportModal]);
 
   // ── Load Data ──
   useEffect(() => {
