@@ -105,8 +105,10 @@ npm run dev
 
 ```bash
 VITE_SUPABASE_URL=https://your-project-ref.supabase.co
-VITE_SUPABASE_ANON_KEY=your-public-anon-key
+VITE_SUPABASE_ANON_KEY=your-public-anon-or-publishable-key
 ```
+
+> 보안 주의: `sb_secret_*` 형태의 secret key는 브라우저/Vite 환경변수에 넣지 마세요. 이미 노출된 secret key는 Supabase 대시보드에서 삭제하거나 rotate해야 합니다. 이 앱은 로그인/Auth를 넣지 않는 개인용 비공개 배포를 전제로 하므로, 공개 배포나 다중 사용자 서비스에는 적합하지 않습니다.
 
 GitHub Actions에서 Supabase migration을 반영하려면 저장소 Secrets에 아래 값이 필요합니다.
 
@@ -153,9 +155,16 @@ VITE_SUPABASE_ANON_KEY
 
 ## 데이터 구조
 
-현재 앱은 Supabase의 `budget_store` 테이블에 key-value 형태로 데이터를 저장합니다.
+현재 앱은 Supabase의 정규 테이블을 우선 사용하고, 기존 `budget_store` key-value 데이터는 1회 마이그레이션 source 및 fallback 저장소로 남깁니다.
 
 ```text
+transactions
+recurring_transactions
+categories
+budgets
+app_metadata
+
+legacy fallback:
 budget_store
 ├─ transactions
 ├─ recurring
@@ -165,7 +174,7 @@ budget_store
 └─ cat-colors
 ```
 
-Supabase 설정이 없거나 원격 저장에 실패하면 localStorage를 fallback 저장소로 사용합니다. 원격 저장이 성공해도 최신 데이터를 localStorage에 함께 백업합니다.
+첫 실행 시 기존 `budget_store`의 JSON 데이터를 새 테이블로 복사합니다. 새 테이블이 아직 없거나 원격 저장에 실패하면 `budget_store`와 localStorage를 fallback 저장소로 사용합니다. 원격 저장이 성공해도 최신 데이터를 localStorage에 함께 백업합니다.
 
 <p align="right">(<a href="#readme-top">맨 위로</a>)</p>
 

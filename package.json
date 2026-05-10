@@ -9,15 +9,16 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
+    "test": "node --test src/*.test.js",
     "preview": "vite preview",
     "check:env:client": "node ./scripts/validate-env.mjs client",
     "check:env:migrations": "node ./scripts/validate-env.mjs migrations",
     "check:env:github": "node ./scripts/validate-env.mjs github"
   },
   "dependencies": {
+    "@supabase/supabase-js": "^2.39.0",
     "react": "^18.2.0",
-    "react-dom": "^18.2.0",
-    "@supabase/supabase-js": "^2.39.0"
+    "react-dom": "^18.2.0"
   },
   "devDependencies": {
     "@vitejs/plugin-react": "^4.2.0",

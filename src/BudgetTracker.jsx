@@ -1,4 +1,7 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from "react";
+import { inferKnownExpenseCategory } from "./categoryRules.js";
+import { buildBackupPayload, mergeBackupData, parseBackupPayload } from "./backup.js";
+import { buildCsvPreview, guessCsvMapping, parseDelimitedText } from "./csvImport.js";
 
 // ─── Constants ───────────────────────────────────────────────────────
 const EXPENSE_CATEGORY_TREE = {
@@ -131,6 +134,8 @@ const textHas = (text, keywords) => keywords.some((keyword) => text.includes(key
 const inferExpenseCategory = (category = "", memo = "") => {
   const current = String(category || "").trim();
   const text = `${current} ${memo || ""}`.toLowerCase();
+  const known = inferKnownExpenseCategory(current, memo);
+  if (known) return { mainCategory: known.mainCategory, subCategory: known.subCategory };
   const exactMain = findMainBySubCategory(current);
   if (exactMain) return { mainCategory: exactMain, subCategory: current };
 
@@ -696,6 +701,13 @@ export default function BudgetTracker() {
   // Order import
   const [importText, setImportText] = useState("");
   const [importItems, setImportItems] = useState([]);
+  const [importMode, setImportMode] = useState("orders");
+  const [csvText, setCsvText] = useState("");
+  const [csvRows, setCsvRows] = useState([]);
+  const [csvFields, setCsvFields] = useState([]);
+  const [csvMapping, setCsvMapping] = useState({ date: "", amount: "", memo: "", type: "", category: "" });
+  const [restorePreview, setRestorePreview] = useState(null);
+  const restoreInputRef = useRef(null);
   // Recurring form
   const [rType, setRType] = useState("expense");
   const [rAmount, setRAmount] = useState("");
@@ -703,6 +715,7 @@ export default function BudgetTracker() {
   const [rCat, setRCat] = useState("");
   const [rDay, setRDay] = useState("1");
   const [rMemo, setRMemo] = useState("");
+  const [syncCurrentMonthRecurring, setSyncCurrentMonthRecurring] = useState(true);
   // Category form
   const [newCatName, setNewCatName] = useState("");
   const [newCatType, setNewCatType] = useState("expense");
@@ -1011,8 +1024,11 @@ export default function BudgetTracker() {
     const amt = parseInt(fAmount);
     // [BUG FIX] amt <= 0 체크 추가 (음수/0 입력 방지)
     if (!amt || amt <= 0 || !fCat) return;
+    const knownTxCategory = fType === "expense" ? inferKnownExpenseCategory(fCat, fMemo) : null;
     const categoryFields = fType === "expense"
-      ? { mainCategory: fMainCat, subCategory: fCat, category: fCat }
+      ? (knownTxCategory
+        ? { mainCategory: knownTxCategory.mainCategory, subCategory: knownTxCategory.subCategory, category: knownTxCategory.subCategory }
+        : { mainCategory: fMainCat, subCategory: fCat, category: fCat })
       : { mainCategory: "수입", subCategory: fCat, category: fCat };
 
     const nextTxs = editTx
@@ -1064,6 +1080,7 @@ export default function BudgetTracker() {
   const openAddRec = () => {
     setEditRec(null);
     setRType("expense"); setRAmount(""); setRMainCat(DEFAULT_EXPENSE_MAIN); setRCat(""); setRDay("1"); setRMemo("");
+    setSyncCurrentMonthRecurring(true);
     setShowRecModal(true);
   };
   const openEditRec = (r) => {
@@ -1072,26 +1089,35 @@ export default function BudgetTracker() {
     setRType(normalized.type); setRAmount(String(normalized.amount));
     setRMainCat(normalized.type === "expense" ? normalized.mainCategory : DEFAULT_EXPENSE_MAIN);
     setRCat(normalized.subCategory || normalized.category); setRDay(String(normalized.day)); setRMemo(normalized.memo || "");
+    setSyncCurrentMonthRecurring(true);
     setShowRecModal(true);
   };
   const submitRec = () => {
     const amt = parseInt(rAmount);
     // [BUG FIX] amt <= 0 체크 추가
     if (!amt || amt <= 0 || !rCat) return;
+    const knownRecCategory = rType === "expense" ? inferKnownExpenseCategory(rCat, rMemo) : null;
     const categoryFields = rType === "expense"
-      ? { mainCategory: rMainCat, subCategory: rCat, category: rCat }
+      ? (knownRecCategory
+        ? { mainCategory: knownRecCategory.mainCategory, subCategory: knownRecCategory.subCategory, category: knownRecCategory.subCategory }
+        : { mainCategory: rMainCat, subCategory: rCat, category: rCat })
       : { mainCategory: "수입", subCategory: rCat, category: rCat };
     if (editRec) {
       saveRec(recurring.map(r => r.id === editRec.id
         ? { ...r, type: rType, amount: amt, ...categoryFields, day: parseInt(rDay), memo: rMemo }
         : r));
       // [NEW] 고정비 수정 시 이번 달 이미 생성된 거래도 함께 업데이트
-      const ym = getYM(today());
-      saveTx(transactions.map(t =>
-        t.recurringId === editRec.id && getYM(t.date) === ym
-          ? { ...t, type: rType, amount: amt, ...categoryFields, memo: rMemo, date: `${ym}-${String(parseInt(rDay)).padStart(2, "0")}` }
-          : t
-      ));
+      if (syncCurrentMonthRecurring) {
+        const ym = getYM(today());
+        saveTx(transactions.map(t =>
+          getYM(t.date) === ym && (
+            t.recurringId === editRec.id ||
+            (!t.recurringId && t.memo === editRec.memo && Number(t.amount) === Number(editRec.amount) && t.date === `${ym}-${String(Number(editRec.day)).padStart(2, "0")}`)
+          )
+            ? { ...t, type: rType, amount: amt, ...categoryFields, memo: rMemo, date: `${ym}-${String(parseInt(rDay)).padStart(2, "0")}` }
+            : t
+        ));
+      }
     } else {
       saveRec([...recurring, { id: genId(), type: rType, amount: amt, ...categoryFields, day: parseInt(rDay), memo: rMemo }]);
     }
@@ -1163,6 +1189,11 @@ export default function BudgetTracker() {
   const openImportOrders = () => {
     setImportText("");
     setImportItems([]);
+    setImportMode("orders");
+    setCsvText("");
+    setCsvRows([]);
+    setCsvFields([]);
+    setCsvMapping({ date: "", amount: "", memo: "", type: "", category: "" });
     setShowImportModal(true);
   };
 
@@ -1190,6 +1221,92 @@ export default function BudgetTracker() {
     saveTx([...transactions, ...nextItems].sort((a, b) => b.date.localeCompare(a.date)));
     setShowImportModal(false);
     setToast({ message: `${nextItems.length}건을 가계부에 추가했어요.` });
+  };
+
+  const parseCsvImport = (text = csvText) => {
+    const parsed = parseDelimitedText(text);
+    setCsvText(text);
+    setCsvRows(parsed.rows);
+    setCsvFields(parsed.fields);
+    setCsvMapping(guessCsvMapping(parsed.fields));
+    setImportItems([]);
+    setToast({ message: parsed.rows.length ? `${parsed.rows.length} CSV rows loaded.` : "CSV rows were not found." });
+  };
+
+  const handleCsvFile = (event) => {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => parseCsvImport(String(reader.result || ""));
+    reader.readAsText(file, "utf-8");
+    event.target.value = "";
+  };
+
+  const previewCsvImport = () => {
+    const fallbackYear = Number(month.slice(0, 4)) || new Date().getFullYear();
+    const preview = buildCsvPreview(csvRows, csvMapping, fallbackYear).map((item) => normalizeRecordCategory(item));
+    setImportItems(preview);
+    setToast({ message: preview.length ? `${preview.length} CSV items are ready.` : "No valid CSV items were found." });
+  };
+
+  const exportBackup = () => {
+    const payload = buildBackupPayload({
+      transactions,
+      recurring,
+      expenseCategories: expCats,
+      incomeCategories: incCats,
+      budgets,
+      categoryColors: catColors,
+    });
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `budget-backup-${today()}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleRestoreFile = (event) => {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        const parsed = parseBackupPayload(String(reader.result || ""));
+        setRestorePreview(parsed);
+        setToast({ message: `Backup preview: ${parsed.transactions.length} transactions, ${parsed.recurring.length} recurring items.` });
+      } catch (error) {
+        console.error("Backup parse error:", error);
+        setToast({ message: "Backup JSON could not be read." });
+      }
+    };
+    reader.readAsText(file, "utf-8");
+    event.target.value = "";
+  };
+
+  const applyRestorePreview = () => {
+    if (!restorePreview) return;
+    const merged = mergeBackupData({
+      transactions,
+      recurring,
+      expenseCategories: expCats,
+      incomeCategories: incCats,
+      budgets,
+      categoryColors: catColors,
+    }, restorePreview);
+    saveTx(merged.transactions.map(normalizeRecordCategory));
+    saveRec(merged.recurring.map(normalizeRecordCategory));
+    saveCats("expense", merged.expenseCategories.length ? merged.expenseCategories : expCats);
+    saveCats("income", merged.incomeCategories.length ? merged.incomeCategories : incCats);
+    saveBudgets(normalizeBudgetMap(merged.budgets));
+    saveColors(buildCategoryColorMap([
+      ...EXPENSE_MAIN_CATEGORIES,
+      ...merged.expenseCategories,
+      ...merged.incomeCategories,
+    ], merged.categoryColors));
+    setRestorePreview(null);
+    setToast({ message: "Backup restored and merged." });
   };
 
   const applyCalculator = () => {
@@ -1684,6 +1801,25 @@ export default function BudgetTracker() {
           ))
         }
       </div>
+      <div style={S.card}>
+        <span style={S.cardTitle}>백업 / 복원</span>
+        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
+          <button onClick={exportBackup} style={S.btn("rgba(45,199,176,0.12)")}>JSON 백업</button>
+          <button onClick={() => restoreInputRef.current?.click()} style={S.btn("var(--input-bg)")}>JSON 복원</button>
+        </div>
+        <input ref={restoreInputRef} type="file" accept="application/json" onChange={handleRestoreFile} style={{ display: "none" }} />
+        {restorePreview && (
+          <div style={{ marginTop: 12, padding: 12, borderRadius: 8, background: "var(--input-bg)", color: "var(--text-sub)", fontSize: 13 }}>
+            <div style={{ marginBottom: 8 }}>
+              미리보기: 거래 {restorePreview.transactions.length}건, 고정비 {restorePreview.recurring.length}건, 예산 {Object.keys(restorePreview.budgets).length}개월
+            </div>
+            <div style={{ display: "flex", gap: 8 }}>
+              <button onClick={applyRestorePreview} style={S.btnSm()}>병합 복원</button>
+              <button onClick={() => setRestorePreview(null)} style={S.btnSm("transparent", "var(--text-sub)")}>취소</button>
+            </div>
+          </div>
+        )}
+      </div>
       {/* [NEW] 데이터 초기화 */}
       <div style={S.card}>
         <span style={{ ...S.cardTitle, color: "#F24565" }}>위험 구역</span>
@@ -1747,36 +1883,95 @@ export default function BudgetTracker() {
       {/* [NEW] Toast */}
       <Toast toast={toast} onHide={hideToast} />
 
-      <Modal open={showImportModal} onClose={() => setShowImportModal(false)} title="주문내역 붙여넣기">
-        <Field label="주문내역 텍스트">
-          <textarea
-            style={{ ...S.input, minHeight: 160, resize: "vertical" }}
-            placeholder={"배민/쿠팡이츠 주문내역 텍스트를 붙여넣으세요.\n\n이삭토스트 통영죽림점\n4. 30 (목)\n에그토스트 팩 1개\n결제금액\n74,300원 K 11,500원"}
-            value={importText}
-            onChange={e => setImportText(e.target.value)}
-          />
-        </Field>
-        <button onClick={parseImportOrders} style={S.btn()}>분석하기</button>
+      <Modal open={showImportModal} onClose={() => setShowImportModal(false)} title="내역 가져오기">
+        <div style={{ display: "flex", gap: 8, marginBottom: 14 }}>
+          {[
+            { id: "orders", label: "주문내역" },
+            { id: "csv", label: "CSV" },
+          ].map((mode) => (
+            <button key={mode.id} onClick={() => { setImportMode(mode.id); setImportItems([]); }}
+              style={{ ...S.btnSm(importMode === mode.id ? "rgba(45,199,176,0.12)" : "var(--input-bg)", importMode === mode.id ? "#2DC7B0" : "var(--text-sub)"), flex: 1, padding: "10px 0" }}>
+              {mode.label}
+            </button>
+          ))}
+        </div>
+
+        {importMode === "orders" ? (
+          <>
+            <Field label="주문내역 텍스트">
+              <textarea
+                style={{ ...S.input, minHeight: 160, resize: "vertical" }}
+                placeholder={"배민/쿠팡이츠 주문내역 텍스트를 붙여넣으세요.\n\n이삭토스트 통영죽림점\n4. 30 (목)\n에그토스트 팩 1개\n결제금액\n74,300원 K 11,500원"}
+                value={importText}
+                onChange={e => setImportText(e.target.value)}
+              />
+            </Field>
+            <button onClick={parseImportOrders} style={S.btn()}>분석하기</button>
+          </>
+        ) : (
+          <>
+            <Field label="CSV / TSV 텍스트">
+              <textarea
+                style={{ ...S.input, minHeight: 120, resize: "vertical" }}
+                placeholder={"날짜,금액,내용\n5/9,9300,커피"}
+                value={csvText}
+                onChange={e => setCsvText(e.target.value)}
+              />
+            </Field>
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
+              <button onClick={() => parseCsvImport()} style={S.btn()}>CSV 분석</button>
+              <label style={{ ...S.btn("var(--input-bg)"), color: "var(--text)", textAlign: "center", cursor: "pointer" }}>
+                파일 선택
+                <input type="file" accept=".csv,.tsv,text/csv,text/tab-separated-values" onChange={handleCsvFile} style={{ display: "none" }} />
+              </label>
+            </div>
+            {csvFields.length > 0 && (
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8, marginTop: 12 }}>
+                {[
+                  ["date", "날짜"],
+                  ["amount", "금액"],
+                  ["memo", "메모"],
+                  ["type", "수입/지출"],
+                  ["category", "카테고리"],
+                ].map(([key, label]) => (
+                  <Field key={key} label={label}>
+                    <select style={S.select} value={csvMapping[key]} onChange={e => setCsvMapping({ ...csvMapping, [key]: e.target.value })}>
+                      <option value="" style={{ color: "#000" }}>선택 안 함</option>
+                      {csvFields.map(field => <option key={field} value={field} style={{ color: "#000" }}>{field}</option>)}
+                    </select>
+                  </Field>
+                ))}
+                <button onClick={previewCsvImport} style={{ ...S.btn(), gridColumn: "1 / -1" }}>미리보기 만들기</button>
+              </div>
+            )}
+          </>
+        )}
 
         {importItems.length > 0 && (
           <div style={{ marginTop: 18 }}>
             <div style={{ ...S.cardTitle, marginBottom: 10 }}>미리보기</div>
             {importItems.map((item) => (
               <div key={item.id} style={{ padding: "12px 0", borderBottom: "1px solid var(--border-soft)" }}>
-                <input style={{ ...S.input, marginBottom: 8 }} value={item.store} onChange={e => updateImportItem(item.id, { store: e.target.value, memo: `${e.target.value} / ${item.menu}` })} />
-                <input style={{ ...S.input, marginBottom: 8 }} value={item.menu} onChange={e => updateImportItem(item.id, { menu: e.target.value, memo: `${item.store} / ${e.target.value}` })} />
+                <input style={{ ...S.input, marginBottom: 8 }} value={item.memo || item.store || ""} onChange={e => updateImportItem(item.id, { memo: e.target.value, store: e.target.value })} />
+                {importMode === "orders" && <input style={{ ...S.input, marginBottom: 8 }} value={item.menu || ""} onChange={e => updateImportItem(item.id, { menu: e.target.value, memo: `${item.store || ""} / ${e.target.value}` })} />}
                 <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8, marginBottom: 8 }}>
                   <input style={S.dateInput()} type="date" value={item.date} onChange={e => updateImportItem(item.id, { date: e.target.value })} />
                   <AmountInput style={S.input} value={String(item.amount)} onChange={v => updateImportItem(item.id, { amount: Number(v) || 0 })} />
                 </div>
-                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
-                  <select style={S.select} value={item.mainCategory} onChange={e => updateImportItem(item.id, { mainCategory: e.target.value, subCategory: getExpenseSubCategories(e.target.value)[0], category: getExpenseSubCategories(e.target.value)[0] })}>
-                    {EXPENSE_MAIN_CATEGORIES.map(c => <option key={c} value={c} style={{ color: "#000" }}>{c}</option>)}
+                {item.type === "income" ? (
+                  <select style={S.select} value={item.subCategory} onChange={e => updateImportItem(item.id, { mainCategory: "수입", subCategory: e.target.value, category: e.target.value })}>
+                    {incCats.map(c => <option key={c} value={c} style={{ color: "#000" }}>{c}</option>)}
                   </select>
-                  <select style={S.select} value={item.subCategory} onChange={e => updateImportItem(item.id, { subCategory: e.target.value, category: e.target.value })}>
-                    {getExpenseSubCategories(item.mainCategory).map(c => <option key={c} value={c} style={{ color: "#000" }}>{c}</option>)}
-                  </select>
-                </div>
+                ) : (
+                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
+                    <select style={S.select} value={item.mainCategory} onChange={e => updateImportItem(item.id, { mainCategory: e.target.value, subCategory: getExpenseSubCategories(e.target.value)[0], category: getExpenseSubCategories(e.target.value)[0] })}>
+                      {EXPENSE_MAIN_CATEGORIES.map(c => <option key={c} value={c} style={{ color: "#000" }}>{c}</option>)}
+                    </select>
+                    <select style={S.select} value={item.subCategory} onChange={e => updateImportItem(item.id, { subCategory: e.target.value, category: e.target.value })}>
+                      {getExpenseSubCategories(item.mainCategory).map(c => <option key={c} value={c} style={{ color: "#000" }}>{c}</option>)}
+                    </select>
+                  </div>
+                )}
               </div>
             ))}
             <button onClick={saveImportedOrders} style={{ ...S.btn(), marginTop: 14 }}>미리보기 저장</button>
@@ -1897,6 +2092,16 @@ export default function BudgetTracker() {
         <Field label="메모">
           <input style={S.input} placeholder="예: 넷플릭스, 월세 등" value={rMemo} onChange={e => setRMemo(e.target.value)} />
         </Field>
+        {editRec && (
+          <label style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 14, color: "var(--text-sub)", fontSize: 13 }}>
+            <input
+              type="checkbox"
+              checked={syncCurrentMonthRecurring}
+              onChange={e => setSyncCurrentMonthRecurring(e.target.checked)}
+            />
+            이번 달 생성된 내역도 같이 수정
+          </label>
+        )}
         <button onClick={submitRec} style={S.btn("rgba(180,122,255,0.9)")}>{editRec ? "수정" : "등록"}</button>
       </Modal>
 
