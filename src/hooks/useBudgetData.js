@@ -155,7 +155,11 @@ export function useBudgetData({ onNotice } = {}) {
   // ── Transactions ───────────────────────────────────────────────────
   const addTransaction = useCallback(
     async (draft) => {
-      const tx = normalizeRecordCategory({ ...draft, id: draft.id || genId(), isRecurring: false })
+      const tx = normalizeRecordCategory({
+        ...draft,
+        id: draft.id || genId(),
+        isRecurring: Boolean(draft.isRecurring),
+      })
       setTransactions((prev) => [...prev, tx])
       const result = await repo.transactions.save(tx)
       return settle(result, () => setTransactions((prev) => prev.filter((t) => t.id !== tx.id)), '거래 내역')
@@ -252,7 +256,7 @@ export function useBudgetData({ onNotice } = {}) {
   )
 
   const deleteRecurring = useCallback(
-    async (id) => {
+    async (id, { removeGenerated = false } = {}) => {
       let removed = null
       setRecurring((prev) => {
         removed = prev.find((r) => r.id === id) || null
@@ -260,8 +264,21 @@ export function useBudgetData({ onNotice } = {}) {
       })
       const result = await repo.recurring.remove(id)
       settle(result, () => setRecurring((prev) => (removed ? [...prev, removed] : prev)), '고정비')
+
+      // Rows already written for this month would otherwise keep a recurringId
+      // pointing at a definition that no longer exists.
+      if (removeGenerated) {
+        const ym = getYM(todayStr())
+        const orphans = transactions.filter((t) => t.recurringId === id && getYM(t.date) === ym)
+        if (orphans.length) {
+          setTransactions((prev) => prev.filter((t) => !orphans.some((o) => o.id === t.id)))
+          await repo.transactions.removeMany(orphans.map((t) => t.id))
+          refreshPending()
+        }
+      }
+      applied.current.delete(`${getYM(todayStr())}:${id}`)
     },
-    [settle],
+    [settle, transactions, refreshPending],
   )
 
   // Materialise this month's recurring charges exactly once.
@@ -270,22 +287,22 @@ export function useBudgetData({ onNotice } = {}) {
   // invokes updaters twice under StrictMode, and the old code saved from inside
   // one, so every recurring charge was written to the server twice in
   // development.
-  const appliedMonth = useRef(null)
+  const applied = useRef(new Set())
   useEffect(() => {
     if (!loaded || !recurring.length) return
     const ym = getYM(todayStr())
-    if (appliedMonth.current === ym) return
 
     const existing = new Set(
       transactions.filter((t) => t.recurringId && getYM(t.date) === ym).map((t) => t.recurringId),
     )
-    const missing = recurring.filter((r) => !existing.has(r.id))
-    if (!missing.length) {
-      appliedMonth.current = ym
-      return
-    }
+    // Keyed per charge, not per month: a guard that only remembered "this month
+    // is done" swallowed every recurring item added later in the session.
+    const missing = recurring.filter(
+      (r) => !existing.has(r.id) && !applied.current.has(`${ym}:${r.id}`),
+    )
+    if (!missing.length) return
 
-    appliedMonth.current = ym
+    missing.forEach((r) => applied.current.add(`${ym}:${r.id}`))
     const generated = missing.map((r) => ({
       id: genId(),
       type: r.type,
@@ -299,8 +316,7 @@ export function useBudgetData({ onNotice } = {}) {
       recurringId: r.id,
     }))
     // Materialising this month's recurring charges is the whole point of this
-    // effect, and the appliedMonth guard keeps it to once per month.
-    // eslint-disable-next-line react-hooks/set-state-in-effect
+    // effect; the per-charge guard above keeps it to once each.
     addTransactions(generated)
   }, [loaded, recurring, transactions, addTransactions])
 
