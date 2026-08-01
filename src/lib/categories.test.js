@@ -2,6 +2,8 @@ import assert from 'node:assert/strict'
 import {
   inferExpenseCategory,
   isActualExpense,
+  isPending,
+  isSpent,
   normalizeBudgetMap,
   normalizeRecordCategory,
 } from './categories.js'
@@ -80,5 +82,39 @@ describe('normalizeBudgetMap', () => {
   it('merges budgets that collapse onto the same sub-category', () => {
     const result = normalizeBudgetMap({ '2026-08': { 배달: 50000, 배민: 30000 } })
     assert.equal(result['2026-08']['배달'], 80000)
+  })
+})
+
+describe('spent vs pending', () => {
+  const TODAY = '2026-08-15'
+  const rent = (date) => ({ type: 'expense', mainCategory: '주거·공과금', category: '월세·대출이자', date })
+
+  it('counts a charge on the day it lands', () => {
+    assert.equal(isSpent(rent(TODAY), TODAY), true)
+    assert.equal(isPending(rent(TODAY), TODAY), false)
+  })
+
+  it('counts a past charge as spent', () => {
+    assert.equal(isSpent(rent('2026-08-01'), TODAY), true)
+  })
+
+  it('holds a future charge as pending, not spent', () => {
+    // The whole month's recurring rows are created on the 1st, so on the 15th
+    // the rent due on the 25th exists but has not left the account.
+    assert.equal(isSpent(rent('2026-08-25'), TODAY), false)
+    assert.equal(isPending(rent('2026-08-25'), TODAY), true)
+  })
+
+  it('never treats a transfer as either', () => {
+    const transfer = { type: 'expense', mainCategory: '자산이동·충전', category: '카드값 납부', date: '2026-08-25' }
+    assert.equal(isSpent(transfer, TODAY), false)
+    assert.equal(isPending(transfer, TODAY), false)
+  })
+
+  it('splits a month with no double counting', () => {
+    const rows = [rent('2026-08-01'), rent('2026-08-25'), rent(TODAY)]
+    const spent = rows.filter((t) => isSpent(t, TODAY)).length
+    const pending = rows.filter((t) => isPending(t, TODAY)).length
+    assert.equal(spent + pending, rows.length)
   })
 })

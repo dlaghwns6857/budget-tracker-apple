@@ -201,3 +201,20 @@ export const normalizeBudgetMap = (buds = {}) =>
 export const isActualExpense = (tx) =>
   tx.type === 'expense' &&
   (tx.mainCategory || findMainBySubCategory(tx.category)) !== TRANSFER_MAIN_CATEGORY
+
+/**
+ * Has this charge actually happened yet?
+ *
+ * The month's recurring charges are all materialised the first time the app
+ * opens that month, so on the 1st the rent due on the 25th already exists as a
+ * row. Counting it as spent makes the month look 620,000 poorer than it is for
+ * three weeks. A charge counts once its date arrives; until then it is
+ * committed money reported separately.
+ */
+export const hasOccurred = (tx, todayStr) => tx.date <= todayStr
+
+/** Spending already gone from the account. */
+export const isSpent = (tx, todayStr) => isActualExpense(tx) && hasOccurred(tx, todayStr)
+
+/** Committed but not yet charged — what the user still has to pay this month. */
+export const isPending = (tx, todayStr) => isActualExpense(tx) && !hasOccurred(tx, todayStr)

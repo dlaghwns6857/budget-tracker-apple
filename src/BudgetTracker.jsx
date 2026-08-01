@@ -16,6 +16,8 @@ import {
   getCategoryColor,
   getExpenseSubCategories,
   isActualExpense,
+  isPending,
+  isSpent,
   normalizeRecordCategory,
 } from "./lib/categories.js";
 
@@ -38,15 +40,6 @@ const today = () => {
 const getYM = (d) => d.slice(0, 7);
 
 const parseLocalDate = (dateStr) => new Date(dateStr + "T00:00:00");
-const getDaysInMonth = (ym) => {
-  const [y, m] = ym.split("-").map(Number);
-  return new Date(y, m, 0).getDate();
-};
-const getRecurringDateForMonth = (ym, day) => {
-  const clampedDay = Math.min(Number(day), getDaysInMonth(ym));
-  return `${ym}-${String(clampedDay).padStart(2, "0")}`;
-};
-
 // Quote every free-text CSV field so commas and quotes in memos survive.
 const csvEscape = (v) => `"${String(v).replace(/"/g, '""')}"`;
 
@@ -320,18 +313,40 @@ function TrendChart({ transactions }) {
 }
 
 // ── Budget Bar ──
-function BudgetBar({ spent, budget }) {
-  const pct = budget > 0 ? Math.min(spent / budget * 100, 100) : 0;
-  const over = spent > budget && budget > 0;
+function BudgetBar({ spent, budget, pending = 0 }) {
+  const safeBudget = budget > 0 ? budget : 0;
+  const spentPct = safeBudget ? Math.min((spent / safeBudget) * 100, 100) : 0;
+  // Committed money rides on the same bar so the gap between "spent" and
+  // "already promised" is visible in one glance instead of two numbers.
+  const pendingPct = safeBudget
+    ? Math.min((pending / safeBudget) * 100, Math.max(100 - spentPct, 0))
+    : 0;
+  const over = spent > safeBudget && safeBudget > 0;
+  const willBeOver = !over && spent + pending > safeBudget && safeBudget > 0;
+
   return (
     <div style={{ marginTop: 6 }}>
-      <div style={{ display: "flex", justifyContent: "space-between", fontSize: 13, marginBottom: 4 }}>
+      <div style={{ display: "flex", justifyContent: "space-between", fontSize: 13, marginBottom: 5 }}>
         <span style={{ color: over ? "var(--expense)" : "var(--text-sub)" }}>{won(spent)} 사용</span>
-        <span style={{ color: "var(--text-muted)" }}>{won(budget)}</span>
+        <span style={{ color: "var(--text-muted)" }}>{won(safeBudget)}</span>
       </div>
-      <div style={{ height: 6, background: "var(--input-bg)", borderRadius: 3, overflow: "hidden" }}>
-        <div style={{ height: "100%", width: `${pct}%`, background: over ? "linear-gradient(90deg,var(--expense),#FF8BA5)" : "linear-gradient(90deg,#4A90E2,var(--accent))", borderRadius: 3, transition: "width .5s" }} />
+      <div style={{ height: 8, background: "var(--input-bg)", borderRadius: 4, overflow: "hidden", display: "flex" }}>
+        <div style={{
+          height: "100%", width: `${spentPct}%`, transition: "width .5s",
+          background: over ? "var(--expense)" : "var(--accent)",
+        }} />
+        <div style={{
+          height: "100%", width: `${pendingPct}%`, transition: "width .5s",
+          background: "var(--accent)", opacity: 0.32,
+        }} />
       </div>
+      {pending > 0 && (
+        <div style={{ fontSize: 12, color: willBeOver ? "var(--expense)" : "var(--text-muted)", marginTop: 5 }}>
+          {willBeOver
+            ? `예정 ${won(pending)}까지 나가면 ${won(spent + pending - safeBudget)} 초과해요`
+            : `예정 ${won(pending)} 포함하면 ${won(safeBudget - spent - pending)} 남아요`}
+        </div>
+      )}
     </div>
   );
 }
@@ -638,14 +653,19 @@ export default function BudgetTracker() {
   }, [monthTxs, filterType]);
 
   const summary = useMemo(() => {
-    const income = monthTxs.filter(t => t.type === "income").reduce((s, t) => s + t.amount, 0);
-    const expense = monthTxs.filter(isActualExpense).reduce((s, t) => s + t.amount, 0);
-    return { income, expense, balance: income - expense };
+    const now = today();
+    const income = monthTxs
+      .filter(t => t.type === "income" && t.date <= now)
+      .reduce((sum, t) => sum + t.amount, 0);
+    const expense = monthTxs.filter(t => isSpent(t, now)).reduce((sum, t) => sum + t.amount, 0);
+    const pending = monthTxs.filter(t => isPending(t, now)).reduce((sum, t) => sum + t.amount, 0);
+    return { income, expense, pending, balance: income - expense };
   }, [monthTxs]);
 
   const expByCategory = useMemo(() => {
     const map = {};
-    monthTxs.filter(isActualExpense).forEach(t => {
+    const now = today();
+    monthTxs.filter(t => isSpent(t, now)).forEach(t => {
       const name = t.subCategory || t.category;
       map[name] = (map[name] || 0) + t.amount;
     });
@@ -654,7 +674,8 @@ export default function BudgetTracker() {
 
   const expByMainCategory = useMemo(() => {
     const map = {};
-    monthTxs.filter(isActualExpense).forEach(t => {
+    const now = today();
+    monthTxs.filter(t => isSpent(t, now)).forEach(t => {
       const name = t.mainCategory || findMainBySubCategory(t.category) || "일회성·예비비";
       map[name] = (map[name] || 0) + t.amount;
     });
@@ -665,26 +686,17 @@ export default function BudgetTracker() {
   const actualBudgetEntries = Object.entries(monthBudget).filter(([cat]) => findMainBySubCategory(cat) !== "자산이동·충전");
   const totalBudget = actualBudgetEntries.reduce((s, [, v]) => s + v, 0);
   const upcomingRecurringExpenses = useMemo(() => {
-    const currentYM = getYM(today());
-    if (month < currentYM) return [];
-
-    const baseDate = parseLocalDate(today());
-    const minDate = month === currentYM ? today() : `${month}-01`;
-
-    return recurring
-      .filter((item) => item.type === "expense")
-      .map((item) => {
-        const scheduledDate = getRecurringDateForMonth(month, item.day);
-        const diffDays = Math.ceil((parseLocalDate(scheduledDate) - baseDate) / (1000 * 60 * 60 * 24));
-        return {
-          ...item,
-          scheduledDate,
-          diffDays,
-        };
-      })
-      .filter((item) => item.scheduledDate >= minDate)
+    const now = today();
+    const baseDate = parseLocalDate(now);
+    return monthTxs
+      .filter((t) => isPending(t, now))
+      .map((t) => ({
+        ...t,
+        scheduledDate: t.date,
+        diffDays: Math.ceil((parseLocalDate(t.date) - baseDate) / (1000 * 60 * 60 * 24)),
+      }))
       .sort((a, b) => a.scheduledDate.localeCompare(b.scheduledDate) || a.amount - b.amount);
-  }, [recurring, month]);
+  }, [monthTxs]);
   const upcomingRecurringTotal = upcomingRecurringExpenses.reduce((sum, item) => sum + item.amount, 0);
 
   // ── Handlers ──
@@ -794,7 +806,16 @@ export default function BudgetTracker() {
     }
     setShowRecModal(false);
   };
-  const deleteRec = (id) => deleteRecurring(id);
+  const deleteRec = (id) => {
+    // Rows already generated for this month keep pointing at the definition
+    // being removed, so the user has to say what happens to them.
+    const ym = getYM(today());
+    const generated = transactions.filter((t) => t.recurringId === id && getYM(t.date) === ym);
+    const removeGenerated = generated.length > 0 &&
+      window.confirm(`이번 달에 생성된 내역 ${generated.length}건도 함께 삭제할까요?
+취소를 누르면 내역은 남습니다.`);
+    return deleteRecurring(id, { removeGenerated });
+  };
 
   const submitCategory = async () => {
     const name = newCatName.trim();
@@ -1029,8 +1050,8 @@ export default function BudgetTracker() {
     }
     
     // 예산에서 전체 지출(고정비+변동비) 차감
-    const remainingBudget = Math.max(0, totalBudget - summary.expense);
-    const dailyBudget = remainingDays > 0 ? Math.floor(remainingBudget / remainingDays) : 0;
+    const freeBudget = Math.max(0, totalBudget - summary.expense - summary.pending);
+    const dailyBudget = remainingDays > 0 ? Math.floor(freeBudget / remainingDays) : 0;
 
     return (
       <>
@@ -1061,7 +1082,15 @@ export default function BudgetTracker() {
               <div style={S.tileValue}>{won(summary.income)}</div>
             </div>
           </div>
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: 14 }}>
+          {summary.pending > 0 && (
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: 12 }}>
+              <span style={{ fontSize: 13, color: "var(--text-sub)" }}>나갈 예정</span>
+              <span style={{ fontSize: 14, fontWeight: 700, color: "var(--text-sub)" }}>
+                {won(summary.pending)}
+              </span>
+            </div>
+          )}
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: 12, paddingTop: 12, borderTop: "1px solid var(--border-soft)" }}>
             <span style={{ fontSize: 14, color: "var(--text-sub)", fontWeight: 600 }}>잔액</span>
             <span style={{
               fontSize: 19, fontWeight: 800, letterSpacing: -0.4,
@@ -1080,17 +1109,14 @@ export default function BudgetTracker() {
               <span style={S.cardTitle}>이달 예산</span>
               <button onClick={() => setShowBudgetModal(true)} style={S.btnSm()}>설정</button>
             </div>
-            <BudgetBar spent={summary.expense} budget={totalBudget} />
-            <div style={{ fontSize: 13, color: "var(--text-sub)", marginTop: 8 }}>
-              잔여 예산: <span style={{ color: remainingBudget >= 0 ? "var(--income)" : "var(--expense)", fontWeight: 600 }}>
-                {won(remainingBudget)}
-              </span>
-              {remainingDays > 0 && remainingBudget > 0 && (
-                <span style={{ marginLeft: 8, paddingLeft: 8, borderLeft: "1px solid var(--border-soft)" }}>
-                  하루 <span style={{ color: "var(--accent)", fontWeight: 600 }}>{won(dailyBudget)}</span> 사용 가능
-                </span>
-              )}
-            </div>
+            <BudgetBar spent={summary.expense} budget={totalBudget} pending={summary.pending} />
+            {remainingDays > 0 && freeBudget > 0 && (
+              <div style={{ fontSize: 13, color: "var(--text-sub)", marginTop: 10 }}>
+                남은 {remainingDays}일 동안 하루{" "}
+                <span style={{ color: "var(--accent)", fontWeight: 700 }}>{won(dailyBudget)}</span>
+                {" "}쓸 수 있어요
+              </div>
+            )}
           </div>
         )}
 
@@ -1124,40 +1150,49 @@ export default function BudgetTracker() {
           )}
         </div>
 
+        {/* These rows exist but have not been charged yet, so they are kept out
+            of 지출 above and reported here instead. Same money, stated once. */}
         <div style={S.card}>
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
-            <span style={S.cardTitle}>다가오는 고정비</span>
-            <span style={{ fontSize: 12, color: "var(--text-sub)" }}>
-              {upcomingRecurringExpenses.length > 0 ? `${won(upcomingRecurringTotal)} 예정` : month < getYM(today()) ? "지난 달" : "예정 없음"}
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", marginBottom: 12 }}>
+            <span style={{ ...S.cardTitle, marginBottom: 0 }}>나갈 예정</span>
+            <span style={{ fontSize: 15, fontWeight: 800, color: "var(--text)" }}>
+              {upcomingRecurringExpenses.length > 0 ? won(upcomingRecurringTotal) : ""}
             </span>
           </div>
           {upcomingRecurringExpenses.length === 0 ? (
             <div style={S.empty}>
-              {month < getYM(today()) ? "선택한 달은 이미 지났어요" : "남은 고정비가 없어요"}
+              {month < getYM(today()) ? "지난 달이에요" : "이번 달 남은 예정 지출이 없어요"}
             </div>
           ) : (
             upcomingRecurringExpenses.slice(0, 5).map((item) => {
               const dueLabel = item.diffDays <= 0 ? "오늘" : `D-${item.diffDays}`;
+              const tone = getCategoryColor(item.subCategory || item.category, catColors);
               return (
-                <div key={`${item.id}-${item.scheduledDate}`} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "10px 0", borderBottom: "1px solid var(--border-soft)" }}>
-                  <div style={{ minWidth: 0 }}>
-                    <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 4 }}>
-                      <CatChip name={item.subCategory || item.category} colors={catColors} />
-                      <span style={{ fontSize: 12, color: "var(--text-sub)" }}>{item.scheduledDate.slice(5)} · {dueLabel}</span>
+                <div key={item.id} style={S.row}>
+                  <div style={S.rowIcon(tone + "24")}>
+                    <span style={{ fontSize: 12, fontWeight: 800, color: tone }}>{dueLabel}</span>
+                  </div>
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div style={{
+                      fontSize: 15, fontWeight: 600,
+                      overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap",
+                    }}>
+                      {item.memo || item.subCategory || "고정비"}
                     </div>
-                    <div style={{ fontSize: 13, color: "var(--text-sub)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                      {item.memo || "고정비"}
+                    <div style={{ fontSize: 12, color: "var(--text-muted)", marginTop: 2 }}>
+                      {[item.subCategory || item.category, item.scheduledDate.slice(5)]
+                        .filter(Boolean).join(" · ")}
                     </div>
                   </div>
-                  <div style={{ fontSize: 15, fontWeight: 700, color: "var(--expense)", flexShrink: 0 }}>
-                    -{won(item.amount)}
+                  <div style={{ fontSize: 15, fontWeight: 700, color: "var(--text-sub)", flexShrink: 0, whiteSpace: "nowrap" }}>
+                    −{won(item.amount)}
                   </div>
                 </div>
               );
             })
           )}
           {upcomingRecurringExpenses.length > 5 && (
-            <div style={{ fontSize: 12, color: "var(--text-muted)", marginTop: 10 }}>
+            <div style={{ fontSize: 12, color: "var(--text-muted)", marginTop: 4 }}>
               나머지 {upcomingRecurringExpenses.length - 5}건도 이번 달 예정돼 있어요.
             </div>
           )}
@@ -1305,15 +1340,15 @@ export default function BudgetTracker() {
           {catBudgets.length === 0
             ? <div style={S.empty}>예산을 설정해보세요</div>
             : catBudgets.map(([cat, amt]) => {
-              const spent = monthTxs
-                .filter(t => t.type === "expense" && (t.subCategory || t.category) === cat)
-                .reduce((s, t) => s + t.amount, 0);
+              const inCat = monthTxs.filter(t => t.type === "expense" && (t.subCategory || t.category) === cat);
+              const spent = inCat.filter(t => isSpent(t, today())).reduce((sum, t) => sum + t.amount, 0);
+              const catPending = inCat.filter(t => isPending(t, today())).reduce((sum, t) => sum + t.amount, 0);
               return (
                 <div key={cat} style={{ marginBottom: 16 }}>
                   <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 2 }}>
                     <CatChip name={cat} colors={catColors} />
                   </div>
-                  <BudgetBar spent={spent} budget={amt} />
+                  <BudgetBar spent={spent} budget={amt} pending={catPending} />
                 </div>
               );
             })
