@@ -1,4 +1,5 @@
 import { inferKnownExpenseCategory } from '../categoryRules.js'
+import { TOTAL_KEY as BUDGET_TOTAL_KEY } from './budget.js'
 
 export const EXPENSE_CATEGORY_TREE = {
   '주거·공과금': ['월세·대출이자', '관리비', '전기·가스·수도', '생활설비'],
@@ -93,9 +94,13 @@ export const inferExpenseCategory = (category = '', memo = '') => {
   const current = String(category || '').trim()
   const text = `${current} ${memo || ''}`.toLowerCase()
   const known = inferKnownExpenseCategory(current, memo)
-  if (known) return { mainCategory: known.mainCategory, subCategory: known.subCategory }
+  // An exact sub-category name is a decision the user already made, so it wins
+  // over keyword guessing. Checking the keyword rules first meant
+  // "월세·대출이자" matched the "이자" fee keyword and was filed under
+  // 금융·보험·세금 — a rent payment landing in bank charges.
   const exactMain = findMainBySubCategory(current)
   if (exactMain) return { mainCategory: exactMain, subCategory: current }
+  if (known) return { mainCategory: known.mainCategory, subCategory: known.subCategory }
 
   if (textHas(text, ['카드값', '카드대금', '카드 납부', '선결제', '리볼빙'])) return { mainCategory: '자산이동·충전', subCategory: '카드값 납부' }
   if (textHas(text, ['계좌이체', '이체', '생활비통장', '비상금'])) return { mainCategory: '자산이동·충전', subCategory: '계좌이체' }
@@ -139,7 +144,7 @@ export const inferExpenseCategory = (category = '', memo = '') => {
   if (textHas(text, ['전자', '가전', '키보드', '이어폰'])) return { mainCategory: '쇼핑·생활용품', subCategory: '전자제품·소형가전' }
   if (textHas(text, ['선물', '꽃', '기념품'])) return { mainCategory: '쇼핑·생활용품', subCategory: '선물·기념품' }
   if (textHas(text, ['반려', '동물', '강아지', '고양이', '펫'])) return { mainCategory: '쇼핑·생활용품', subCategory: '반려동물' }
-  if (textHas(text, ['생활용품', '생필품', '휴지', '세제', '샴푸', '쿠팡', '쇼핑'])) return { mainCategory: '쇼핑·생활용품', subCategory: '생필품' }
+  if (textHas(text, ['생활용품', '생필품', '휴지', '세제', '샴푸', '쿠팡', '쇼핑', '편의점', 'gs25', 'cu ', '세븐일레븐', '다이소', '올리브영', '이마트', '홈플러스'])) return { mainCategory: '쇼핑·생활용품', subCategory: '생필품' }
 
   if (textHas(text, ['병원', '약국', '의료', '치과'])) return { mainCategory: '건강·의료', subCategory: '병원·약국' }
   if (textHas(text, ['헬스', '운동', 'pt', '필라테스'])) return { mainCategory: '건강·의료', subCategory: '운동·헬스' }
@@ -183,6 +188,12 @@ export const normalizeBudgetMap = (buds = {}) =>
     Object.entries(buds || {}).map(([ym, monthBudget]) => {
       const next = {}
       Object.entries(monthBudget || {}).forEach(([cat, amount]) => {
+        // The monthly total is a reserved row, not a category; running it
+        // through the classifier would fold it into 기타 예외지출.
+        if (cat === BUDGET_TOTAL_KEY) {
+          next[cat] = amount
+          return
+        }
         const { subCategory } = inferExpenseCategory(cat)
         next[subCategory] = (next[subCategory] || 0) + amount
       })
@@ -197,3 +208,20 @@ export const normalizeBudgetMap = (buds = {}) =>
 export const isActualExpense = (tx) =>
   tx.type === 'expense' &&
   (tx.mainCategory || findMainBySubCategory(tx.category)) !== TRANSFER_MAIN_CATEGORY
+
+/**
+ * Has this charge actually happened yet?
+ *
+ * The month's recurring charges are all materialised the first time the app
+ * opens that month, so on the 1st the rent due on the 25th already exists as a
+ * row. Counting it as spent makes the month look 620,000 poorer than it is for
+ * three weeks. A charge counts once its date arrives; until then it is
+ * committed money reported separately.
+ */
+export const hasOccurred = (tx, todayStr) => tx.date <= todayStr
+
+/** Spending already gone from the account. */
+export const isSpent = (tx, todayStr) => isActualExpense(tx) && hasOccurred(tx, todayStr)
+
+/** Committed but not yet charged — what the user still has to pay this month. */
+export const isPending = (tx, todayStr) => isActualExpense(tx) && !hasOccurred(tx, todayStr)

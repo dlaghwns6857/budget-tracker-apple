@@ -23,6 +23,16 @@ const TABLES = {
   budgets: 'budgets',
 }
 
+const SETTINGS_KEY = 'app_settings'
+export const DEFAULT_SETTINGS = {
+  carryOverBudget: false,
+  // Default categories the user does not want offered. They are never deleted:
+  // old transactions still reference them and must keep displaying normally.
+  hiddenCategories: [],
+  // Which main category a self-added expense category belongs under.
+  customCategoryParents: {},
+}
+
 export const CACHE_KEYS = {
   transactions: 'transactions',
   recurring: 'recurring',
@@ -30,6 +40,7 @@ export const CACHE_KEYS = {
   incomeCategories: 'income-cats',
   budgets: 'budgets',
   categoryColors: 'cat-colors',
+  settings: 'settings',
 }
 
 async function selectAll(table, { order, ascending = true } = {}) {
@@ -47,16 +58,44 @@ async function selectAll(table, { order, ascending = true } = {}) {
   }
 }
 
+async function readSettings() {
+  if (!supabase) return { ...DEFAULT_SETTINGS }
+  const { data, error } = await supabase
+    .from('app_metadata')
+    .select('value')
+    .eq('key', SETTINGS_KEY)
+    .maybeSingle()
+  if (error) throw error
+  return { ...DEFAULT_SETTINGS, ...(data?.value || {}) }
+}
+
+export async function saveSettings(settings) {
+  const merged = { ...DEFAULT_SETTINGS, ...settings }
+  writeCache(CACHE_KEYS.settings, merged)
+  if (!hasSupabaseConfig) return { ok: false, queued: true }
+  try {
+    const { error } = await supabase
+      .from('app_metadata')
+      .upsert({ key: SETTINGS_KEY, value: merged, updated_at: new Date().toISOString() })
+    if (error) throw error
+    return { ok: true }
+  } catch (error) {
+    console.warn('Settings write failed; kept locally.', error)
+    return { ok: false, queued: true, error }
+  }
+}
+
 /** Read everything the app needs in one pass. Falls back to the cache offline. */
 export async function fetchAll() {
   if (!hasSupabaseConfig) return fromCache()
 
   try {
-    const [txRows, recRows, catRows, budgetRows] = await Promise.all([
+    const [txRows, recRows, catRows, budgetRows, settings] = await Promise.all([
       selectAll(TABLES.transactions, { order: 'date', ascending: false }),
       selectAll(TABLES.recurring, { order: 'day' }),
       selectAll(TABLES.categories, { order: 'name' }),
       selectAll(TABLES.budgets, { order: 'month' }),
+      readSettings().catch(() => ({ ...DEFAULT_SETTINGS })),
     ])
 
     const result = {
@@ -69,6 +108,7 @@ export async function fetchAll() {
         {},
       ),
       budgets: budgetMapFromRows(budgetRows),
+      settings,
       source: 'remote',
     }
 
@@ -88,6 +128,7 @@ function fromCache() {
     incomeCategories: readCache(CACHE_KEYS.incomeCategories, []),
     budgets: readCache(CACHE_KEYS.budgets, {}),
     categoryColors: readCache(CACHE_KEYS.categoryColors, {}),
+    settings: readCache(CACHE_KEYS.settings, { ...DEFAULT_SETTINGS }),
     source: 'local',
   }
 }

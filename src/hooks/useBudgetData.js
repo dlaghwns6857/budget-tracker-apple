@@ -2,6 +2,12 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import * as repo from '../lib/repository.js'
 import { outboxSize } from '../lib/localCache.js'
 import {
+  TOTAL_KEY,
+  categoryEntries,
+  isEmptyBudget,
+  latestBudgetedMonth,
+} from '../lib/budget.js'
+import {
   DEFAULT_EXPENSE_CATEGORIES,
   DEFAULT_INCOME_CATEGORIES,
   EXPENSE_MAIN_CATEGORIES,
@@ -37,6 +43,7 @@ export function useBudgetData({ onNotice } = {}) {
   const [incCats, setIncCats] = useState(DEFAULT_INCOME_CATEGORIES)
   const [budgets, setBudgets] = useState({})
   const [catColors, setCatColors] = useState({})
+  const [settings, setSettings] = useState(repo.DEFAULT_SETTINGS)
   const [pendingWrites, setPendingWrites] = useState(0)
 
   const notify = useRef(onNotice)
@@ -64,6 +71,7 @@ export function useBudgetData({ onNotice } = {}) {
         : DEFAULT_INCOME_CATEGORIES,
     )
     setBudgets(normalizeBudgetMap(data.budgets || {}))
+    if (data.settings) setSettings({ ...repo.DEFAULT_SETTINGS, ...data.settings })
     setCatColors(
       buildCategoryColorMap(
         [
@@ -155,7 +163,11 @@ export function useBudgetData({ onNotice } = {}) {
   // ── Transactions ───────────────────────────────────────────────────
   const addTransaction = useCallback(
     async (draft) => {
-      const tx = normalizeRecordCategory({ ...draft, id: draft.id || genId(), isRecurring: false })
+      const tx = normalizeRecordCategory({
+        ...draft,
+        id: draft.id || genId(),
+        isRecurring: Boolean(draft.isRecurring),
+      })
       setTransactions((prev) => [...prev, tx])
       const result = await repo.transactions.save(tx)
       return settle(result, () => setTransactions((prev) => prev.filter((t) => t.id !== tx.id)), '거래 내역')
@@ -252,7 +264,7 @@ export function useBudgetData({ onNotice } = {}) {
   )
 
   const deleteRecurring = useCallback(
-    async (id) => {
+    async (id, { removeGenerated = false } = {}) => {
       let removed = null
       setRecurring((prev) => {
         removed = prev.find((r) => r.id === id) || null
@@ -260,8 +272,21 @@ export function useBudgetData({ onNotice } = {}) {
       })
       const result = await repo.recurring.remove(id)
       settle(result, () => setRecurring((prev) => (removed ? [...prev, removed] : prev)), '고정비')
+
+      // Rows already written for this month would otherwise keep a recurringId
+      // pointing at a definition that no longer exists.
+      if (removeGenerated) {
+        const ym = getYM(todayStr())
+        const orphans = transactions.filter((t) => t.recurringId === id && getYM(t.date) === ym)
+        if (orphans.length) {
+          setTransactions((prev) => prev.filter((t) => !orphans.some((o) => o.id === t.id)))
+          await repo.transactions.removeMany(orphans.map((t) => t.id))
+          refreshPending()
+        }
+      }
+      applied.current.delete(`${getYM(todayStr())}:${id}`)
     },
-    [settle],
+    [settle, transactions, refreshPending],
   )
 
   // Materialise this month's recurring charges exactly once.
@@ -270,22 +295,22 @@ export function useBudgetData({ onNotice } = {}) {
   // invokes updaters twice under StrictMode, and the old code saved from inside
   // one, so every recurring charge was written to the server twice in
   // development.
-  const appliedMonth = useRef(null)
+  const applied = useRef(new Set())
   useEffect(() => {
     if (!loaded || !recurring.length) return
     const ym = getYM(todayStr())
-    if (appliedMonth.current === ym) return
 
     const existing = new Set(
       transactions.filter((t) => t.recurringId && getYM(t.date) === ym).map((t) => t.recurringId),
     )
-    const missing = recurring.filter((r) => !existing.has(r.id))
-    if (!missing.length) {
-      appliedMonth.current = ym
-      return
-    }
+    // Keyed per charge, not per month: a guard that only remembered "this month
+    // is done" swallowed every recurring item added later in the session.
+    const missing = recurring.filter(
+      (r) => !existing.has(r.id) && !applied.current.has(`${ym}:${r.id}`),
+    )
+    if (!missing.length) return
 
-    appliedMonth.current = ym
+    missing.forEach((r) => applied.current.add(`${ym}:${r.id}`))
     const generated = missing.map((r) => ({
       id: genId(),
       type: r.type,
@@ -299,8 +324,7 @@ export function useBudgetData({ onNotice } = {}) {
       recurringId: r.id,
     }))
     // Materialising this month's recurring charges is the whole point of this
-    // effect, and the appliedMonth guard keeps it to once per month.
-    // eslint-disable-next-line react-hooks/set-state-in-effect
+    // effect; the per-charge guard above keeps it to once each.
     addTransactions(generated)
   }, [loaded, recurring, transactions, addTransactions])
 
@@ -396,6 +420,14 @@ export function useBudgetData({ onNotice } = {}) {
     [settle],
   )
 
+  const setTotalBudget = useCallback(
+    async (month, amount) => {
+      if (!amount || amount <= 0) return deleteBudget(month, TOTAL_KEY)
+      return setBudget(month, TOTAL_KEY, amount)
+    },
+    [setBudget, deleteBudget],
+  )
+
   const setMonthBudgets = useCallback(
     async (month, map) => {
       let previous
@@ -414,6 +446,56 @@ export function useBudgetData({ onNotice } = {}) {
     },
     [settle],
   )
+
+  const updateSettings = useCallback(
+    async (patch) => {
+      let previous
+      setSettings((prev) => {
+        previous = prev
+        return { ...prev, ...patch }
+      })
+      const result = await repo.saveSettings({ ...previous, ...patch })
+      refreshPending()
+      if (!result.ok && !result.queued) {
+        setSettings(previous)
+        announce('설정을 저장하지 못했어요.')
+        return false
+      }
+      return true
+    },
+    [announce, refreshPending],
+  )
+
+  // Carry the last budget forward into a month that has none.
+  //
+  // Only ever fills an empty month, so it cannot overwrite something already
+  // set, and it says so rather than changing the numbers silently.
+  const carriedMonth = useRef(null)
+  useEffect(() => {
+    if (!loaded || !settings.carryOverBudget) return
+    const ym = getYM(todayStr())
+    if (carriedMonth.current === ym) return
+    if (!isEmptyBudget(budgets[ym])) return
+
+    const source = latestBudgetedMonth(budgets, ym)
+    if (!source) return
+
+    carriedMonth.current = ym
+    const entries = [
+      ...categoryEntries(budgets[source]),
+      ...(budgets[source][TOTAL_KEY] ? [[TOTAL_KEY, budgets[source][TOTAL_KEY]]] : []),
+    ].map(([category, amount]) => ({ month: ym, category, amount }))
+    if (!entries.length) return
+
+    // Materialising the carried budget is this effect's purpose; the
+    // carriedMonth guard and the empty-month check keep it to once.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setBudgets((prev) => ({ ...prev, [ym]: { ...budgets[source] } }))
+    repo.budgets.setMany(entries).then(() => {
+      refreshPending()
+      announce(`${source.slice(5)}월 예산을 이번 달에 이어서 적용했어요.`)
+    })
+  }, [loaded, settings.carryOverBudget, budgets, announce, refreshPending])
 
   // ── Backup restore ─────────────────────────────────────────────────
   const restoreBackup = useCallback(
@@ -487,7 +569,10 @@ export function useBudgetData({ onNotice } = {}) {
     addCategory,
     deleteCategory,
     setCategoryColor,
+    settings,
+    updateSettings,
     setBudget,
+    setTotalBudget,
     deleteBudget,
     setMonthBudgets,
     restoreBackup,

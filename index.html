@@ -5,45 +5,78 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-    <meta name="theme-color" content="#2DC7B0" />
+    <meta name="theme-color" content="#eaf2f3" />
     <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
     <link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png" />
     <title>가계부</title>
     <style>
       * { margin: 0; padding: 0; box-sizing: border-box; }
+
+      /* The page is a tinted backdrop and every panel is a white card floating
+         on it. Cards carry a shadow rather than a border — a 1px outline plus a
+         shadow reads as two edges and muddies the stack. */
       :root {
-        --bg-page: #ffffff;
+        --bg-page: #eaf2f3;
         --bg-surface: #ffffff;
-        --text: #1f2330;
-        --text-sub: rgba(31, 35, 48, 0.58);
-        --text-muted: rgba(31, 35, 48, 0.35);
-        --border-soft: rgba(0, 0, 0, 0.06);
-        --input-bg: #f6f7f9;
-        --nav-bg: rgba(255, 255, 255, 0.96);
-        --overlay-bg: rgba(0, 0, 0, 0.45);
-        --income: #00b87a;
-        --expense: #f24565;
-        --accent: #2dc7b0;
-        --accent-soft: rgba(45, 199, 176, 0.12);
+        --bg-tile: #f2f8f9;        /* nested panels inside a card */
+        --text: #1e2a2e;
+        --text-sub: #6b7f86;
+        --text-muted: #9baab0;
+        --border-soft: rgba(30, 42, 46, 0.07);
+        --input-bg: #f2f6f7;
+        --nav-bg: rgba(255, 255, 255, 0.94);
+        --overlay-bg: rgba(20, 32, 36, 0.42);
+        --income: #2e9e6b;
+        --expense: #e2564d;
+        --accent: #5b7a85;
+        --accent-strong: #47646e;
+        --accent-soft: #dceaec;
+        --shadow-card: 0 2px 12px rgba(31, 45, 50, 0.05);
+        --shadow-float: 0 8px 24px rgba(31, 45, 50, 0.14);
+        --radius-card: 20px;
+        --radius-tile: 14px;
+        /* Donut and category bars: one muted ramp, darkest = largest share. */
+        --ramp-1: #4e7280;
+        --ramp-2: #6f96a1;
+        --ramp-3: #9bbcc4;
+        --ramp-4: #c2d8dd;
+        --ramp-5: #dde9ec;
       }
 
       [data-theme="dark"] {
-        --bg-page: #0e1220;
-        --bg-surface: #171b2d;
-        --text: #eceef5;
-        --text-sub: rgba(236, 238, 245, 0.72);
-        --text-muted: rgba(236, 238, 245, 0.45);
-        --border-soft: rgba(255, 255, 255, 0.08);
-        --input-bg: rgba(255, 255, 255, 0.08);
-        --nav-bg: rgba(14, 18, 32, 0.92);
+        --bg-page: #131a1d;
+        --bg-surface: #1c2529;
+        --bg-tile: #222d32;
+        --text: #e8eef0;
+        --text-sub: #9fb3ba;
+        --text-muted: #71858c;
+        --border-soft: rgba(255, 255, 255, 0.07);
+        --input-bg: #222d32;
+        --nav-bg: rgba(28, 37, 41, 0.94);
         --overlay-bg: rgba(0, 0, 0, 0.6);
-        --income: #53e6ba;
-        --expense: #ff9ab1;
-        --accent: #6ee7d8;
-        --accent-soft: rgba(110, 231, 216, 0.2);
+        --income: #4dc98d;
+        --expense: #f0796f;
+        --accent: #8fb3bd;
+        --accent-strong: #a9c8d1;
+        --accent-soft: #2b3a40;
+        --shadow-card: 0 2px 12px rgba(0, 0, 0, 0.28);
+        --shadow-float: 0 8px 24px rgba(0, 0, 0, 0.45);
+        --ramp-1: #7fa8b4;
+        --ramp-2: #6b8f9a;
+        --ramp-3: #557782;
+        --ramp-4: #40606a;
+        --ramp-5: #2f4a53;
       }
 
-      body { background: var(--bg-page); color: var(--text); padding-top: env(safe-area-inset-top); }
+      body {
+        background: var(--bg-page);
+        color: var(--text);
+        padding-top: env(safe-area-inset-top);
+        -webkit-font-smoothing: antialiased;
+      }
+
+      /* Numbers must not jitter as they change. */
+      body { font-variant-numeric: tabular-nums; }
     </style>
   </head>
   <body>
