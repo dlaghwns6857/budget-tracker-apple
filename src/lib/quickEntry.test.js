@@ -52,6 +52,28 @@ describe('parseQuickEntry', () => {
     const item = one('월급 3200000')
     assert.equal(item.type, 'income')
     assert.equal(item.mainCategory, '수입')
+    assert.equal(item.subCategory, '월급')
+  })
+
+  it('files income under a category that exists', () => {
+    // "보너스" is income wording but not a category; filing under it would
+    // invent one that appears nowhere else in the app.
+    const item = one('보너스 500000')
+    assert.equal(item.type, 'income')
+    assert.equal(item.subCategory, '기타수입')
+    assert.equal(item.memo, '보너스', '메모는 원문 그대로 남아야 함')
+  })
+
+  it('matches an income category named inside a longer memo', () => {
+    assert.equal(one('8월 월급 3200000').subCategory, '월급')
+  })
+
+  it('uses the categories it is given over the defaults', () => {
+    const [item] = parseQuickEntry('부업 정산 300000', {
+      today: TODAY,
+      incomeCategories: ['월급', '부업'],
+    })
+    assert.equal(item.subCategory, '부업')
   })
 
   it('lets a leading sign override the guess', () => {

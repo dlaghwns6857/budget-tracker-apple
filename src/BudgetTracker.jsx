@@ -819,8 +819,8 @@ export default function BudgetTracker() {
   };
 
   const quickItems = useMemo(
-    () => parseQuickEntry(quickText, { today: today(), makeId: (i) => `q-${i}` }),
-    [quickText],
+    () => parseQuickEntry(quickText, { today: today(), makeId: (i) => `q-${i}`, incomeCategories: incCats }),
+    [quickText, incCats],
   );
   const quickValidCount = countValid(quickItems);
 
