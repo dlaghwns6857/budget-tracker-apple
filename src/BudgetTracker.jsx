@@ -1801,11 +1801,8 @@ export default function BudgetTracker() {
 
         {!editTx && txMode === "quick" ? (
           <>
-            <div style={{ fontSize: 14, color: "var(--text-sub)", marginBottom: 10, lineHeight: 1.55 }}>
+            <div style={{ fontSize: 14, color: "var(--text-sub)", marginBottom: 10 }}>
               한 줄에 하나씩, 말하듯이 적으면 알아서 분류해요.
-              <div style={{ fontSize: 12, color: "var(--text-muted)", marginTop: 4 }}>
-                점심 12000 · 어제 스타벅스 4,500원 · 8/1 월세 62만 · 월급 3200000
-              </div>
             </div>
             <textarea
               style={{ ...S.input, minHeight: 110, resize: "vertical", lineHeight: 1.6 }}
