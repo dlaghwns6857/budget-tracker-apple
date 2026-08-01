@@ -1,0 +1,18 @@
+-- ⚠️ DESTRUCTIVE AND NOT APPLIED AUTOMATICALLY.
+--
+-- `budget_store` is the key/value table the app used before the normalised
+-- tables existed. Nothing in the current code reads or writes it. The six rows
+-- it still holds are the last snapshot taken before the migration, so they are
+-- the only copy of anything the normalised migration might have dropped.
+--
+-- Before running this, export a JSON backup from the app (설정 → JSON 백업) and
+-- satisfy yourself that the normalised tables hold everything you care about:
+--
+--   select key, jsonb_array_length(value) from public.budget_store
+--    where jsonb_typeof(value) = 'array';
+--   select count(*) from public.transactions;
+--
+-- Then, and only then:
+
+-- drop table if exists public.budget_store;
+-- drop function if exists public.touch_budget_store_updated_at();
