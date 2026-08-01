@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { inferKnownExpenseCategory } from "./categoryRules.js";
 import { buildBackupPayload, mergeBackupData, parseBackupPayload } from "./backup.js";
-import { buildCsvPreview, guessCsvMapping, parseDelimitedText } from "./csvImport.js";
+import { buildCsvPreview, dedupeImport, guessCsvMapping, parseDelimitedText } from "./csvImport.js";
 import { useBudgetData } from "./hooks/useBudgetData.js";
 import { evaluateAmountExpression } from "./lib/calculator.js";
 import { countValid, parseQuickEntry } from "./lib/quickEntry.js";
@@ -1004,17 +1004,21 @@ export default function BudgetTracker() {
 
   const saveImportedOrders = () => {
     if (!importItems.length) return;
-    const existingKeys = new Set(transactions.map(t => `${t.date}|${t.amount}|${t.memo || ""}`));
-    const nextItems = importItems
-      .map(item => ({ ...item, id: genId(), isRecurring: false }))
-      .filter(item => !existingKeys.has(`${item.date}|${item.amount}|${item.memo || ""}`));
-    if (!nextItems.length) {
-      setToast({ message: "이미 등록된 주문으로 보여요." });
+    const { kept, skipped } = dedupeImport(
+      importItems.map(item => ({ ...item, id: genId(), isRecurring: false })),
+      transactions,
+    );
+    if (!kept.length) {
+      setToast({ message: "이미 등록된 내역이에요." });
       return;
     }
-    addTransactions(nextItems);
+    addTransactions(kept);
     setShowImportModal(false);
-    setToast({ message: `${nextItems.length}건을 가계부에 추가했어요.` });
+    setToast({
+      message: skipped
+        ? `${kept.length}건을 추가했어요. 중복 ${skipped}건은 건너뛰었어요.`
+        : `${kept.length}건을 가계부에 추가했어요.`,
+    });
   };
 
   const parseCsvImport = (text = csvText) => {
