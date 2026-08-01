@@ -33,8 +33,6 @@ const genId = () =>
     ? crypto.randomUUID()
     : Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 
-const formatNum = (n) => Number(n || 0).toLocaleString("ko-KR");
-
 // Local-timezone dates throughout: a UTC-based today() rolls over at 09:00 KST.
 const today = () => {
   const d = new Date();
@@ -433,7 +431,7 @@ function Calendar({ month, transactions, onDateClick, selectedDate }) {
     <div style={{ margin: "12px 20px", background: "var(--bg-surface)", borderRadius: 16, border: "1px solid var(--border-soft)", overflow: "hidden", boxShadow: "0 1px 2px rgba(0,0,0,0.04)" }}>
       <div style={{ display: "grid", gridTemplateColumns: "repeat(7, 1fr)", borderBottom: "1px solid var(--border-soft)" }}>
         {dayLabels.map((l, i) => (
-          <div key={i} style={{ textAlign: "center", padding: "10px 0 8px", fontSize: 11, fontWeight: 600, color: i === 0 ? "var(--expense)" : i === 6 ? "#4A90E2" : "var(--text-muted)" }}>{l}</div>
+          <div key={i} style={{ textAlign: "center", padding: "10px 0 8px", fontSize: 11, fontWeight: 600, color: i === 0 ? "var(--weekend-sun)" : i === 6 ? "var(--weekend-sat)" : "var(--text-muted)" }}>{l}</div>
         ))}
       </div>
       {weeks.map((wk, wi) => (
@@ -455,7 +453,7 @@ function Calendar({ month, transactions, onDateClick, selectedDate }) {
                 }}>
                 <div style={{
                   fontSize: 13, fontWeight: isToday || isSelected ? 700 : 400, marginBottom: 4,
-                  color: isSelected ? "var(--accent)" : isToday ? "var(--accent)" : dayOfWeek === 0 ? "var(--expense)" : dayOfWeek === 6 ? "#4A90E2" : "var(--text-sub)",
+                  color: isSelected ? "var(--accent)" : isToday ? "var(--accent)" : dayOfWeek === 0 ? "var(--weekend-sun)" : dayOfWeek === 6 ? "var(--weekend-sat)" : "var(--text-sub)",
                 }}>
                   {isToday
                     ? <span style={{ background: "var(--accent)", color: "#FFFFFF", borderRadius: "50%", width: 22, height: 22, display: "inline-flex", alignItems: "center", justifyContent: "center", fontSize: 12, fontWeight: 700 }}>{d}</span>
@@ -463,8 +461,8 @@ function Calendar({ month, transactions, onDateClick, selectedDate }) {
                 </div>
                 {data && (
                   <div style={{ display: "flex", flexDirection: "column", gap: 2, alignItems: "center" }}>
-                    {data.income > 0 && <span style={{ fontSize: 10, color: "var(--income)", fontWeight: 600, lineHeight: 1.2, fontVariantNumeric: "tabular-nums" }}>+{formatNum(data.income)}</span>}
-                    {data.expense > 0 && <span style={{ fontSize: 10, color: "var(--expense)", fontWeight: 600, lineHeight: 1.2, fontVariantNumeric: "tabular-nums" }}>-{formatNum(data.expense)}</span>}
+                    {data.income > 0 && <span style={{ fontSize: 10, color: "var(--income)", fontWeight: 600, lineHeight: 1.2, fontVariantNumeric: "tabular-nums" }}>+{won(data.income)}</span>}
+                    {data.expense > 0 && <span style={{ fontSize: 10, color: "var(--expense)", fontWeight: 600, lineHeight: 1.2, fontVariantNumeric: "tabular-nums" }}>−{won(data.expense)}</span>}
                   </div>
                 )}
               </div>
@@ -1264,8 +1262,8 @@ export default function BudgetTracker() {
             <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
               {selectedDate && (
                 <div style={{ display: "flex", gap: 10, fontSize: 13 }}>
-                  {dayInc > 0 && <span style={{ color: "var(--income)", fontWeight: 600 }}>+{formatNum(dayInc)}</span>}
-                  {dayExp > 0 && <span style={{ color: "var(--expense)", fontWeight: 600 }}>-{formatNum(dayExp)}</span>}
+                  {dayInc > 0 && <span style={{ color: "var(--income)", fontWeight: 600 }}>+{won(dayInc)}</span>}
+                  {dayExp > 0 && <span style={{ color: "var(--expense)", fontWeight: 600 }}>−{won(dayExp)}</span>}
                 </div>
               )}
               {selectedDate
