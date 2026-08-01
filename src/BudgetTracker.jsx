@@ -4,6 +4,7 @@ import { buildBackupPayload, mergeBackupData, parseBackupPayload } from "./backu
 import { buildCsvPreview, guessCsvMapping, parseDelimitedText } from "./csvImport.js";
 import { useBudgetData } from "./hooks/useBudgetData.js";
 import { evaluateAmountExpression } from "./lib/calculator.js";
+import { S, GUTTER, rampColor, won } from "./lib/theme.js";
 import {
   CATEGORY_COLORS,
   DEFAULT_EXPENSE_CATEGORIES,
@@ -148,41 +149,30 @@ const Icons = {
   arrowUpRight: "M7 17L17 7M7 7h10v10",
 };
 
-// ─── Styles ──────────────────────────────────────────────────────────
-const S = {
-  root: { fontFamily: "'Pretendard Variable', 'Apple SD Gothic Neo', -apple-system, sans-serif", background: "var(--bg-page)", color: "var(--text)", minHeight: "100vh", maxWidth: 520, margin: "0 auto", padding: "0 0 100px", position: "relative", lineHeight: 1.5 },
-  nav: { position: "fixed", bottom: 0, left: "50%", transform: "translateX(-50%)", width: "100%", maxWidth: 520, background: "var(--nav-bg)", backdropFilter: "blur(20px) saturate(180%)", borderTop: "1px solid var(--border-soft)", display: "flex", zIndex: 100, padding: "6px 0 env(safe-area-inset-bottom, 8px)" },
-  navBtn: (active) => ({ flex: 1, display: "flex", flexDirection: "column", alignItems: "center", gap: 2, padding: "8px 4px 4px", background: "none", border: "none", color: active ? "#2DC7B0" : "var(--text-muted)", fontSize: 10, fontWeight: 500, cursor: "pointer", transition: "color .2s" }),
-  header: { padding: "20px 20px 0", paddingTop: "env(safe-area-inset-top)", display: "flex", justifyContent: "space-between", alignItems: "center" },
-  title: { fontSize: 26, fontWeight: 800, letterSpacing: -0.8, color: "var(--text)" },
-  card: { background: "var(--bg-surface)", borderRadius: 16, padding: "18px 20px", margin: "12px 20px", border: "1px solid var(--border-soft)", boxShadow: "0 1px 2px rgba(0,0,0,0.04)" },
-  cardTitle: { fontSize: 13, color: "var(--text-sub)", fontWeight: 600, marginBottom: 8, letterSpacing: -0.2 },
-  btn: (bg = "#2DC7B0") => ({ background: bg, color: "#fff", border: "none", borderRadius: 12, padding: "12px 20px", fontSize: 15, fontWeight: 600, cursor: "pointer", width: "100%", transition: "opacity .2s" }),
-  btnSm: (bg = "rgba(45,199,176,0.1)", c = "#2DC7B0") => ({ background: bg, color: c, border: "none", borderRadius: 8, padding: "6px 14px", fontSize: 13, fontWeight: 600, cursor: "pointer", transition: "all .2s" }),
-  btnGhost: { background: "none", border: "none", color: "var(--text-muted)", cursor: "pointer", padding: 6, display: "flex", alignItems: "center" },
-  input: { width: "100%", padding: "12px 14px", background: "var(--input-bg)", border: "1px solid var(--border-soft)", borderRadius: 10, color: "var(--text)", fontSize: 15, outline: "none", boxSizing: "border-box", transition: "border-color .2s" },
-  dateInput: (compact = false) => ({ width: "100%", minWidth: 0, maxWidth: "100%", height: compact ? 40 : 46, padding: compact ? "8px 10px" : "12px 14px", background: "var(--input-bg)", border: "1px solid var(--border-soft)", borderRadius: 10, color: "var(--text)", fontSize: compact ? 13 : 15, lineHeight: 1.2, outline: "none", boxSizing: "border-box", appearance: "none", WebkitAppearance: "none", colorScheme: "light dark" }),
-  select: { width: "100%", padding: "12px 14px", background: "var(--input-bg)", border: "1px solid var(--border-soft)", borderRadius: 10, color: "var(--text)", fontSize: 15, outline: "none", boxSizing: "border-box", appearance: "none" },
-  label: { fontSize: 13, color: "var(--text-sub)", fontWeight: 600, marginBottom: 6, display: "block" },
-  tag: (bg) => ({ display: "inline-block", padding: "3px 10px", borderRadius: 6, fontSize: 12, fontWeight: 600, background: bg || "rgba(45,199,176,0.1)", color: "var(--text)" }),
-  divider: { height: 1, background: "var(--border-soft)", margin: "12px 0" },
-  modalOverlay: { position: "fixed", inset: 0, background: "var(--overlay-bg)", backdropFilter: "blur(8px)", zIndex: 200, display: "flex", alignItems: "flex-end", justifyContent: "center" },
-  modalContent: { background: "var(--bg-surface)", borderRadius: "20px 20px 0 0", width: "100%", maxWidth: 520, maxHeight: "85vh", overflowY: "auto", overscrollBehavior: "contain", WebkitOverflowScrolling: "touch", padding: "24px 20px 40px" },
-  empty: { textAlign: "center", padding: "40px 20px", color: "var(--text-muted)", fontSize: 14 },
-};
-
 // ─── Components ──────────────────────────────────────────────────────
 
 // ── Month Picker ──
 function MonthPicker({ value, onChange }) {
   const [y, m] = value.split("-").map(Number);
-  const prev = () => { const d = new Date(y, m - 2, 1); onChange(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`); };
-  const next = () => { const d = new Date(y, m, 1); onChange(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`); };
+  const step = (delta) => {
+    const d = new Date(y, m - 1 + delta, 1);
+    onChange(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`);
+  };
   return (
-    <div style={{ display: "flex", alignItems: "center", gap: 16 }}>
-      <button onClick={prev} style={S.btnGhost}><Icon d={Icons.chevLeft} size={18} /></button>
-      <span style={{ fontSize: 17, fontWeight: 600, minWidth: 110, textAlign: "center" }}>{y}년 {m}월</span>
-      <button onClick={next} style={S.btnGhost}><Icon d={Icons.chevRight} size={18} /></button>
+    <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+      <button onClick={() => step(-1)} style={S.iconPill} aria-label="이전 달">
+        <Icon d={Icons.chevLeft} size={16} />
+      </button>
+      <span style={{
+        fontSize: 15, fontWeight: 700, minWidth: 96, textAlign: "center",
+        background: "var(--bg-surface)", boxShadow: "var(--shadow-card)",
+        borderRadius: 999, padding: "7px 14px",
+      }}>
+        {y}년 {m}월
+      </span>
+      <button onClick={() => step(1)} style={S.iconPill} aria-label="다음 달">
+        <Icon d={Icons.chevRight} size={16} />
+      </button>
     </div>
   );
 }
@@ -190,76 +180,98 @@ function MonthPicker({ value, onChange }) {
 // ── Category Chip ──
 function CatChip({ name, colors }) {
   const bg = getCategoryColor(name, colors);
-  return <span style={{ ...S.tag(bg + "33"), color: bg }}>{name}</span>;
+  return <span style={{ ...S.tag(bg + "26"), color: bg }}>{name}</span>;
 }
 
 // ── Transaction Row ──
+// A card per transaction, not a divider-separated list: the leading tile gives
+// the eye somewhere to land when scanning a long month.
 function TxRow({ tx, colors, onEdit, onDelete }) {
   const isIncome = tx.type === "income";
-  const mainCategory = tx.mainCategory || (isIncome ? "수입" : findMainBySubCategory(tx.category));
   const subCategory = tx.subCategory || tx.category;
+  const tone = getCategoryColor(subCategory, colors);
   return (
-    <div style={{ display: "flex", alignItems: "center", padding: "12px 0", gap: 12, borderBottom: "1px solid var(--border-soft)" }}>
+    <div style={S.row}>
+      <div style={S.rowIcon(tone + "24")}>
+        <span style={{ fontSize: 15, fontWeight: 800, color: tone }}>
+          {String(subCategory || "?").slice(0, 1)}
+        </span>
+      </div>
       <div style={{ flex: 1, minWidth: 0 }}>
-        <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 4 }}>
-          <CatChip name={subCategory} colors={colors} />
-          {mainCategory && !isIncome && <span style={{ fontSize: 11, color: "var(--text-muted)" }}>{mainCategory}</span>}
-          {tx.isRecurring && <span style={{ fontSize: 11, color: "var(--text-muted)" }}>반복</span>}
+        <div style={{
+          fontSize: 15, fontWeight: 600, color: "var(--text)",
+          overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap",
+        }}>
+          {tx.memo || subCategory}
         </div>
-        {tx.memo && <div style={{ fontSize: 13, color: "var(--text-sub)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{tx.memo}</div>}
-      </div>
-      <div style={{ textAlign: "right", flexShrink: 0 }}>
-        <div style={{ fontSize: 16, fontWeight: 600, color: isIncome ? "var(--income)" : "var(--expense)", fontVariantNumeric: "tabular-nums" }}>
-          {isIncome ? "+" : "-"}{formatNum(tx.amount)}원
+        {/* One text node, not flex children: separate spans wrapped mid-word
+            and made every row a different height. */}
+        <div style={{
+          marginTop: 2, fontSize: 12, color: "var(--text-muted)",
+          overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap",
+        }}>
+          {[subCategory, tx.isRecurring ? "반복" : null, tx.date.slice(5)]
+            .filter(Boolean).join(" · ")}
         </div>
-        <div style={{ fontSize: 11, color: "var(--text-muted)" }}>{tx.date.slice(5)}</div>
       </div>
-      <div style={{ display: "flex", gap: 4 }}>
-        <button onClick={() => onEdit(tx)} style={S.btnGhost}><Icon d={Icons.edit} size={15} /></button>
-        <button onClick={() => onDelete(tx.id)} style={S.btnGhost}><Icon d={Icons.trash} size={15} /></button>
+      <div style={{
+        fontSize: 15, fontWeight: 700, flexShrink: 0, whiteSpace: "nowrap",
+        color: isIncome ? "var(--income)" : "var(--text)",
+      }}>
+        {isIncome ? "+" : "−"}{won(tx.amount)}
+      </div>
+      <div style={{ display: "flex", gap: 2, flexShrink: 0 }}>
+        <button onClick={() => onEdit(tx)} style={S.btnGhost} aria-label="수정"><Icon d={Icons.edit} size={14} /></button>
+        <button onClick={() => onDelete(tx.id)} style={S.btnGhost} aria-label="삭제"><Icon d={Icons.trash} size={14} /></button>
       </div>
     </div>
   );
 }
 
 // ── Donut Chart ──
-function DonutChart({ data }) {
+// One muted ramp ordered by share, so the ring reads as a single quantity split
+// up rather than a set of unrelated categories. A small gap between segments
+// keeps neighbouring shades apart.
+function DonutChart({ data, centerLabel = "총 지출" }) {
   if (!data.length) return null;
-  const total = data.reduce((s, d) => s + d.value, 0);
-  const size = 140, cx = 70, cy = 70, r = 54, sw = 24;
-  // Offsets are precomputed rather than accumulated inside the map callback,
-  // which would mutate a captured local while React is rendering.
-  const segments = data.reduce((acc, d) => {
+  const total = data.reduce((sum, d) => sum + d.value, 0);
+  if (total <= 0) return null;
+
+  const size = 152, cx = 76, cy = 76, r = 58, sw = 20, gap = 0.006;
+  const circumference = 2 * Math.PI * r;
+  const segments = data.reduce((acc, d, i) => {
     const pct = d.value / total;
     const previous = acc[acc.length - 1];
-    acc.push({ ...d, pct, start: previous ? previous.start + previous.pct : 0 });
+    acc.push({ ...d, pct, tone: rampColor(i), start: previous ? previous.start + previous.pct : 0 });
     return acc;
   }, []);
+
   return (
-    <div style={{ display: "flex", alignItems: "center", gap: 20, flexWrap: "wrap" }}>
-      <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`}>
-        {segments.map((d, i) => {
-          const pct = d.pct;
-          const dashLen = 2 * Math.PI * r;
-          const offset = d.start * dashLen;
-          return (
-            <circle key={i} cx={cx} cy={cy} r={r} fill="none"
-              stroke={d.color} strokeWidth={sw}
-              strokeDasharray={`${pct * dashLen} ${dashLen}`}
-              strokeDashoffset={-offset}
-              transform={`rotate(-90 ${cx} ${cy})`}
-              style={{ transition: "stroke-dasharray .5s" }} />
-          );
-        })}
-        <text x={cx} y={cy - 6} textAnchor="middle" fill="var(--text-muted)" fontSize={11}>총 지출</text>
-        <text x={cx} y={cy + 14} textAnchor="middle" fill="var(--text)" fontSize={16} fontWeight="700">{formatNum(total)}</text>
+    <div style={{ display: "flex", alignItems: "center", gap: 18, flexWrap: "wrap" }}>
+      <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} style={{ flexShrink: 0 }}>
+        <circle cx={cx} cy={cy} r={r} fill="none" stroke="var(--bg-tile)" strokeWidth={sw} />
+        {segments.map((d, i) => (
+          <circle key={i} cx={cx} cy={cy} r={r} fill="none"
+            stroke={d.tone} strokeWidth={sw}
+            strokeDasharray={`${Math.max(d.pct - gap, 0.001) * circumference} ${circumference}`}
+            strokeDashoffset={-d.start * circumference}
+            transform={`rotate(-90 ${cx} ${cy})`}
+            style={{ transition: "stroke-dasharray .5s" }} />
+        ))}
+        <text x={cx} y={cy - 5} textAnchor="middle" fill="var(--text-muted)" fontSize={12}>{centerLabel}</text>
+        <text x={cx} y={cy + 15} textAnchor="middle" fill="var(--text)" fontSize={15} fontWeight="800">{won(total)}</text>
       </svg>
-      <div style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 13 }}>
-        {data.slice(0, 6).map((d, i) => (
+      <div style={{ display: "flex", flexDirection: "column", gap: 9, fontSize: 13, flex: 1, minWidth: 140 }}>
+        {segments.slice(0, 5).map((d, i) => (
           <div key={i} style={{ display: "flex", alignItems: "center", gap: 8 }}>
-            <span style={{ width: 10, height: 10, borderRadius: 3, background: d.color, flexShrink: 0 }} />
-            <span style={{ color: d.color, fontWeight: 600 }}>{d.name}</span>
-            <span style={{ color: "var(--text)", fontWeight: 600, marginLeft: "auto" }}>{Math.round(d.value / total * 100)}%</span>
+            <span style={{ width: 8, height: 8, borderRadius: 999, background: d.tone, flexShrink: 0 }} />
+            <span style={{
+              color: "var(--text)", fontWeight: 600, overflow: "hidden",
+              textOverflow: "ellipsis", whiteSpace: "nowrap",
+            }}>{d.name}</span>
+            <span style={{ color: "var(--text-muted)", marginLeft: "auto", flexShrink: 0 }}>
+              {Math.round(d.pct * 100)}%
+            </span>
           </div>
         ))}
       </div>
@@ -288,8 +300,8 @@ function TrendChart({ transactions }) {
         {data.map((d, i) => (
           <div key={i} style={{ flex: 1, display: "flex", flexDirection: "column", alignItems: "center", height: "100%" }}>
             <div style={{ flex: 1, display: "flex", alignItems: "flex-end", gap: 2, width: "100%" }}>
-              <div style={{ flex: 1, background: "rgba(46,204,113,0.5)", borderRadius: "3px 3px 0 0", height: `${d.income / maxVal * 100}%`, minHeight: d.income > 0 ? 3 : 0, transition: "height .5s" }} />
-              <div style={{ flex: 1, background: "rgba(255,107,107,0.5)", borderRadius: "3px 3px 0 0", height: `${d.expense / maxVal * 100}%`, minHeight: d.expense > 0 ? 3 : 0, transition: "height .5s" }} />
+              <div style={{ flex: 1, background: "var(--income)", opacity: 0.85, borderRadius: "3px 3px 0 0", height: `${d.income / maxVal * 100}%`, minHeight: d.income > 0 ? 3 : 0, transition: "height .5s" }} />
+              <div style={{ flex: 1, background: "var(--expense)", opacity: 0.85, borderRadius: "3px 3px 0 0", height: `${d.expense / maxVal * 100}%`, minHeight: d.expense > 0 ? 3 : 0, transition: "height .5s" }} />
             </div>
             <span style={{ fontSize: 10, color: "var(--text-muted)", marginTop: 4, whiteSpace: "nowrap" }}>{d.label}</span>
           </div>
@@ -314,8 +326,8 @@ function BudgetBar({ spent, budget }) {
   return (
     <div style={{ marginTop: 6 }}>
       <div style={{ display: "flex", justifyContent: "space-between", fontSize: 13, marginBottom: 4 }}>
-        <span style={{ color: over ? "var(--expense)" : "var(--text-sub)" }}>{formatNum(spent)}원 사용</span>
-        <span style={{ color: "var(--text-muted)" }}>{formatNum(budget)}원</span>
+        <span style={{ color: over ? "var(--expense)" : "var(--text-sub)" }}>{won(spent)} 사용</span>
+        <span style={{ color: "var(--text-muted)" }}>{won(budget)}</span>
       </div>
       <div style={{ height: 6, background: "var(--input-bg)", borderRadius: 3, overflow: "hidden" }}>
         <div style={{ height: "100%", width: `${pct}%`, background: over ? "linear-gradient(90deg,var(--expense),#FF8BA5)" : "linear-gradient(90deg,#4A90E2,var(--accent))", borderRadius: 3, transition: "width .5s" }} />
@@ -357,7 +369,7 @@ function Calendar({ month, transactions, onDateClick, selectedDate }) {
     <div style={{ margin: "12px 20px", background: "var(--bg-surface)", borderRadius: 16, border: "1px solid var(--border-soft)", overflow: "hidden", boxShadow: "0 1px 2px rgba(0,0,0,0.04)" }}>
       <div style={{ display: "grid", gridTemplateColumns: "repeat(7, 1fr)", borderBottom: "1px solid var(--border-soft)" }}>
         {dayLabels.map((l, i) => (
-          <div key={i} style={{ textAlign: "center", padding: "10px 0 8px", fontSize: 11, fontWeight: 600, color: i === 0 ? "#F24565" : i === 6 ? "#4A90E2" : "var(--text-muted)" }}>{l}</div>
+          <div key={i} style={{ textAlign: "center", padding: "10px 0 8px", fontSize: 11, fontWeight: 600, color: i === 0 ? "var(--expense)" : i === 6 ? "#4A90E2" : "var(--text-muted)" }}>{l}</div>
         ))}
       </div>
       {weeks.map((wk, wi) => (
@@ -372,23 +384,23 @@ function Calendar({ month, transactions, onDateClick, selectedDate }) {
             return (
               <div key={di} onClick={() => onDateClick && onDateClick(dateStr)}
                 style={{
-                  padding: "8px 2px 10px", textAlign: "center", cursor: "pointer",
-                  background: isSelected ? "rgba(45,199,176,0.12)" : isToday ? "rgba(45,199,176,0.06)" : "transparent",
-                  borderRadius: 0, minHeight: 72, transition: "background .15s", position: "relative",
-                  borderLeft: isSelected ? "2px solid #2DC7B0" : "2px solid transparent",
+                  padding: "7px 2px 8px", textAlign: "center", cursor: "pointer",
+                  background: isSelected ? "var(--accent-soft)" : isToday ? "rgba(45,199,176,0.06)" : "transparent",
+                  borderRadius: 0, minHeight: 56, transition: "background .15s", position: "relative",
+                  borderLeft: isSelected ? "2px solid var(--accent)" : "2px solid transparent",
                 }}>
                 <div style={{
                   fontSize: 13, fontWeight: isToday || isSelected ? 700 : 400, marginBottom: 4,
-                  color: isSelected ? "#2DC7B0" : isToday ? "#2DC7B0" : dayOfWeek === 0 ? "#F24565" : dayOfWeek === 6 ? "#4A90E2" : "var(--text-sub)",
+                  color: isSelected ? "var(--accent)" : isToday ? "var(--accent)" : dayOfWeek === 0 ? "var(--expense)" : dayOfWeek === 6 ? "#4A90E2" : "var(--text-sub)",
                 }}>
                   {isToday
-                    ? <span style={{ background: "#2DC7B0", color: "#FFFFFF", borderRadius: "50%", width: 22, height: 22, display: "inline-flex", alignItems: "center", justifyContent: "center", fontSize: 12, fontWeight: 700 }}>{d}</span>
+                    ? <span style={{ background: "var(--accent)", color: "#FFFFFF", borderRadius: "50%", width: 22, height: 22, display: "inline-flex", alignItems: "center", justifyContent: "center", fontSize: 12, fontWeight: 700 }}>{d}</span>
                     : d}
                 </div>
                 {data && (
                   <div style={{ display: "flex", flexDirection: "column", gap: 2, alignItems: "center" }}>
-                    {data.income > 0 && <span style={{ fontSize: 10, color: "#00B87A", fontWeight: 600, lineHeight: 1.2, fontVariantNumeric: "tabular-nums" }}>+{formatNum(data.income)}</span>}
-                    {data.expense > 0 && <span style={{ fontSize: 10, color: "#F24565", fontWeight: 600, lineHeight: 1.2, fontVariantNumeric: "tabular-nums" }}>-{formatNum(data.expense)}</span>}
+                    {data.income > 0 && <span style={{ fontSize: 10, color: "var(--income)", fontWeight: 600, lineHeight: 1.2, fontVariantNumeric: "tabular-nums" }}>+{formatNum(data.income)}</span>}
+                    {data.expense > 0 && <span style={{ fontSize: 10, color: "var(--expense)", fontWeight: 600, lineHeight: 1.2, fontVariantNumeric: "tabular-nums" }}>-{formatNum(data.expense)}</span>}
                   </div>
                 )}
               </div>
@@ -458,7 +470,7 @@ function Toast({ toast, onHide }) {
       <span style={{ flex: 1, fontSize: 14, color: "var(--text)" }}>{toast.message}</span>
       {toast.undo && (
         <button onClick={() => { toast.undo(); onHide(); }}
-          style={{ ...S.btnSm("rgba(45,199,176,0.1)", "#2DC7B0"), flexShrink: 0 }}>
+          style={{ ...S.btnSm("var(--accent-soft)", "var(--accent)"), flexShrink: 0 }}>
           실행취소
         </button>
       )}
@@ -1034,33 +1046,29 @@ export default function BudgetTracker() {
           <MonthPicker value={month} onChange={(m) => { setMonth(m); setSelectedDate(null); }} />
         </div>
 
-        <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "14px 20px", borderBottom: "1px solid var(--border-soft)", marginBottom: 4 }}>
-          <div style={{ flex: 1, display: "flex", alignItems: "center", gap: 8 }}>
-            <div style={{ width: 26, height: 26, borderRadius: 8, background: "rgba(0,184,122,0.12)", display: "flex", alignItems: "center", justifyContent: "center" }}>
-              <Icon d={Icons.arrowDownLeft} size={14} color="var(--income)" />
+        <div style={S.card}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", marginBottom: 14 }}>
+            <span style={{ ...S.cardTitle, marginBottom: 0 }}>한눈에 보기</span>
+            <span style={S.cardNote}>{month.slice(5)}월</span>
+          </div>
+          <div style={{ display: "flex", gap: 10 }}>
+            <div style={S.tile("var(--expense)")}>
+              <div style={S.tileLabel()}>지출</div>
+              <div style={S.tileValue}>{won(summary.expense)}</div>
             </div>
-            <div>
-              <div style={{ fontSize: 11, color: "var(--text-muted)", fontWeight: 600 }}>수입</div>
-              <div style={{ fontSize: 16, fontWeight: 800, color: "var(--income)", fontVariantNumeric: "tabular-nums" }}>{formatNum(summary.income)}</div>
+            <div style={S.tile("var(--income)")}>
+              <div style={S.tileLabel()}>수입</div>
+              <div style={S.tileValue}>{won(summary.income)}</div>
             </div>
           </div>
-          <div style={{ flex: 1, display: "flex", alignItems: "center", gap: 8 }}>
-            <div style={{ width: 26, height: 26, borderRadius: 8, background: "rgba(242,69,101,0.12)", display: "flex", alignItems: "center", justifyContent: "center" }}>
-              <Icon d={Icons.arrowUpRight} size={14} color="var(--expense)" />
-            </div>
-            <div>
-              <div style={{ fontSize: 11, color: "var(--text-muted)", fontWeight: 600 }}>지출</div>
-              <div style={{ fontSize: 16, fontWeight: 800, color: "var(--expense)", fontVariantNumeric: "tabular-nums" }}>{formatNum(summary.expense)}</div>
-            </div>
-          </div>
-          <div style={{ paddingLeft: 10, borderLeft: "1px solid var(--border-soft)", display: "flex", alignItems: "center", gap: 8 }}>
-            <div style={{ width: 26, height: 26, borderRadius: 8, background: summary.balance >= 0 ? "var(--accent-soft)" : "rgba(242,69,101,0.16)", display: "flex", alignItems: "center", justifyContent: "center" }}>
-              <Icon d={Icons.wallet} size={14} color={summary.balance >= 0 ? "var(--accent)" : "var(--expense)"} />
-            </div>
-            <div>
-              <div style={{ fontSize: 11, color: "var(--text-muted)", fontWeight: 600 }}>잔액</div>
-              <div style={{ fontSize: 16, fontWeight: 800, color: summary.balance >= 0 ? "var(--accent)" : "var(--expense)", fontVariantNumeric: "tabular-nums" }}>{formatNum(summary.balance)}</div>
-            </div>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: 14 }}>
+            <span style={{ fontSize: 14, color: "var(--text-sub)", fontWeight: 600 }}>잔액</span>
+            <span style={{
+              fontSize: 19, fontWeight: 800, letterSpacing: -0.4,
+              color: summary.balance >= 0 ? "var(--income)" : "var(--expense)",
+            }}>
+              {won(summary.balance)}
+            </span>
           </div>
         </div>
 
@@ -1075,11 +1083,11 @@ export default function BudgetTracker() {
             <BudgetBar spent={summary.expense} budget={totalBudget} />
             <div style={{ fontSize: 13, color: "var(--text-sub)", marginTop: 8 }}>
               잔여 예산: <span style={{ color: remainingBudget >= 0 ? "var(--income)" : "var(--expense)", fontWeight: 600 }}>
-                {formatNum(remainingBudget)}원
+                {won(remainingBudget)}
               </span>
               {remainingDays > 0 && remainingBudget > 0 && (
                 <span style={{ marginLeft: 8, paddingLeft: 8, borderLeft: "1px solid var(--border-soft)" }}>
-                  하루 <span style={{ color: "var(--accent)", fontWeight: 600 }}>{formatNum(dailyBudget)}원</span> 사용 가능
+                  하루 <span style={{ color: "var(--accent)", fontWeight: 600 }}>{won(dailyBudget)}</span> 사용 가능
                 </span>
               )}
             </div>
@@ -1100,7 +1108,7 @@ export default function BudgetTracker() {
               )}
               {selectedDate
                 ? <button onClick={() => setSelectedDate(null)} style={{ ...S.btnGhost, fontSize: 12, color: "var(--text-sub)" }}>전체보기</button>
-                : <button onClick={() => setTab("list")} style={{ ...S.btnGhost, fontSize: 13, color: "#2DC7B0" }}>전체보기</button>
+                : <button onClick={() => setTab("list")} style={{ ...S.btnGhost, fontSize: 13, color: "var(--accent)" }}>전체보기</button>
               }
             </div>
           </div>
@@ -1110,7 +1118,7 @@ export default function BudgetTracker() {
           }
           {selectedDate && (
             <button onClick={() => openAddTx(selectedDate)}
-              style={{ ...S.btnSm("rgba(45,199,176,0.1)", "#2DC7B0"), marginTop: 8, width: "100%", padding: "8px 0", textAlign: "center" }}>
+              style={{ ...S.btnSm("var(--accent-soft)", "var(--accent)"), marginTop: 8, width: "100%", padding: "8px 0", textAlign: "center" }}>
               이 날짜에 추가
             </button>
           )}
@@ -1120,7 +1128,7 @@ export default function BudgetTracker() {
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
             <span style={S.cardTitle}>다가오는 고정비</span>
             <span style={{ fontSize: 12, color: "var(--text-sub)" }}>
-              {upcomingRecurringExpenses.length > 0 ? `${formatNum(upcomingRecurringTotal)}원 예정` : month < getYM(today()) ? "지난 달" : "예정 없음"}
+              {upcomingRecurringExpenses.length > 0 ? `${won(upcomingRecurringTotal)} 예정` : month < getYM(today()) ? "지난 달" : "예정 없음"}
             </span>
           </div>
           {upcomingRecurringExpenses.length === 0 ? (
@@ -1141,8 +1149,8 @@ export default function BudgetTracker() {
                       {item.memo || "고정비"}
                     </div>
                   </div>
-                  <div style={{ fontSize: 15, fontWeight: 700, color: "#F24565", flexShrink: 0 }}>
-                    -{formatNum(item.amount)}원
+                  <div style={{ fontSize: 15, fontWeight: 700, color: "var(--expense)", flexShrink: 0 }}>
+                    -{won(item.amount)}
                   </div>
                 </div>
               );
@@ -1163,18 +1171,18 @@ export default function BudgetTracker() {
           </div>
         )}
 
-        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10, margin: "0 20px" }}>
-          <button onClick={openAddTx} style={S.btn("#2DC7B0")}>
+        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10, margin: `0 ${GUTTER}px` }}>
+          <button onClick={openAddTx} style={S.btn("var(--accent)")}>
             <span style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 6 }}>
               <Icon d={Icons.plus} size={18} /> 내역 추가
             </span>
           </button>
-          <button onClick={openImportOrders} style={S.btn("rgba(74,144,226,0.9)")}>
+          <button onClick={openImportOrders} style={S.btn("var(--bg-tile)", "var(--accent-strong)")}>
             주문 붙여넣기
           </button>
         </div>
-        <div style={{ display: "grid", gridTemplateColumns: "1fr", gap: 10, margin: "10px 20px 0" }}>
-          <button onClick={openAddRec} style={S.btn("rgba(180,122,255,0.8)")}>
+        <div style={{ display: "grid", gridTemplateColumns: "1fr", gap: 10, margin: `10px ${GUTTER}px 0` }}>
+          <button onClick={openAddRec} style={S.btn("var(--bg-tile)", "var(--accent-strong)")}>
             <span style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 6 }}>
               <Icon d={Icons.repeat} size={18} /> 고정비
             </span>
@@ -1191,7 +1199,7 @@ export default function BudgetTracker() {
         <span style={{ fontSize: 20, fontWeight: 700 }}>내역 목록</span>
         <MonthPicker value={month} onChange={setMonth} />
       </div>
-      <div style={{ padding: "12px 20px 0", display: "flex", gap: 8 }}>
+      <div style={{ padding: `12px ${GUTTER}px 0`, display: "flex", gap: 8 }}>
         <div style={{ position: "relative", flex: 1 }}>
           <input style={{ ...S.input, paddingLeft: 36 }} placeholder="메모/카테고리 검색" value={searchQ} onChange={e => setSearchQ(e.target.value)} />
           <Icon d={Icons.search} size={16} color="var(--text-muted)" style={{ position: "absolute", left: 12, top: 14 }} />
@@ -1202,7 +1210,7 @@ export default function BudgetTracker() {
           <option value="expense" style={{ color: "#000" }}>지출</option>
         </select>
       </div>
-      <div style={{ padding: "8px 20px 0", display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
+      <div style={{ padding: `8px ${GUTTER}px 0`, display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
         <select style={S.select} value={filterCategory} onChange={e => setFilterCategory(e.target.value)}>
           <option value="all" style={{ color: "#000" }}>전체 카테고리</option>
           {filterCategories.map((cat) => <option key={cat} value={cat} style={{ color: "#000" }}>{cat}</option>)}
@@ -1213,7 +1221,7 @@ export default function BudgetTracker() {
           <option value="exclude" style={{ color: "#000" }}>일반 내역만</option>
         </select>
       </div>
-      <div style={{ padding: "8px 20px 0", display: "grid", gridTemplateColumns: "minmax(0, 1fr) minmax(0, 1fr) auto", gap: 8, alignItems: "center" }}>
+      <div style={{ padding: `8px ${GUTTER}px 0`, display: "grid", gridTemplateColumns: "minmax(0, 1fr) minmax(0, 1fr) auto", gap: 8, alignItems: "center" }}>
         <input style={S.dateInput(true)} type="date" value={dateFrom} onChange={e => setDateFrom(e.target.value)} />
         <input style={S.dateInput(true)} type="date" value={dateTo} onChange={e => setDateTo(e.target.value)} />
         {(searchQ || filterType !== "all" || filterCategory !== "all" || filterRecurring !== "all" || dateFrom || dateTo || minAmt || maxAmt) && (
@@ -1223,7 +1231,7 @@ export default function BudgetTracker() {
         )}
       </div>
       {/* [NEW] 금액 범위 필터 */}
-      <div style={{ padding: "8px 20px 0", display: "flex", gap: 6, alignItems: "center" }}>
+      <div style={{ padding: `8px ${GUTTER}px 0`, display: "flex", gap: 6, alignItems: "center" }}>
         <AmountInput
           style={{ ...S.input, fontSize: 13, padding: "8px 10px" }}
           value={minAmt} onChange={setMinAmt}
@@ -1240,7 +1248,7 @@ export default function BudgetTracker() {
           </button>
         )}
       </div>
-      <div style={{ padding: "10px 20px 0", display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, fontSize: 12, color: "var(--text-muted)" }}>
+      <div style={{ padding: `10px ${GUTTER}px 0`, display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, fontSize: 12, color: "var(--text-muted)" }}>
         <span>필터 결과 {filteredTxs.length}건</span>
         {filteredTxs.length > 0 && (
           <button onClick={() => exportCSV(filteredTxs, `${month}_필터`)} style={{ ...S.btnGhost, fontSize: 12, color: "var(--accent)" }}>
@@ -1248,20 +1256,20 @@ export default function BudgetTracker() {
           </button>
         )}
       </div>
-      <div style={{ padding: "0 20px" }}>
+      <div style={{ padding: `0 ${GUTTER}px` }}>
         {filteredTxs.length === 0
           ? <div style={S.empty}>내역이 없습니다</div>
           : filteredTxs.map(tx => <TxRow key={tx.id} tx={tx} colors={catColors} onEdit={openEditTx} onDelete={deleteTx} />)
         }
       </div>
-      <div style={{ padding: "16px 20px" }}>
+      <div style={{ padding: `16px ${GUTTER}px` }}>
         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
         <button onClick={openAddTx} style={S.btn()}>
           <span style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 6 }}>
             <Icon d={Icons.plus} size={18} /> 내역 추가
           </span>
         </button>
-        <button onClick={openImportOrders} style={S.btn("rgba(74,144,226,0.9)")}>주문 붙여넣기</button>
+        <button onClick={openImportOrders} style={S.btn("var(--bg-tile)", "var(--accent-strong)")}>주문 붙여넣기</button>
         </div>
       </div>
     </>
@@ -1311,10 +1319,10 @@ export default function BudgetTracker() {
             })
           }
         </div>
-        <div style={{ padding: "0 20px" }}>
-          <button onClick={exportCSV} style={S.btn("rgba(45,199,176,0.12)")}>
-            <span style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 6, color: "#2DC7B0" }}>
-              <Icon d={Icons.download} size={18} color="#2DC7B0" /> CSV 내보내기
+        <div style={{ padding: `0 ${GUTTER}px` }}>
+          <button onClick={exportCSV} style={S.btn("var(--accent-soft)", "var(--accent-strong)")}>
+            <span style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 6, color: "var(--accent)" }}>
+              <Icon d={Icons.download} size={18} color="var(--accent)" /> CSV 내보내기
             </span>
           </button>
         </div>
@@ -1342,7 +1350,7 @@ export default function BudgetTracker() {
               width: 56,
               height: 30,
               borderRadius: 15,
-              background: themeMode === "dark" ? "#2DC7B0" : "rgba(45,199,176,0.35)",
+              background: themeMode === "dark" ? "var(--accent)" : "var(--accent-soft)",
               border: "none",
               cursor: "pointer",
               position: "relative",
@@ -1383,8 +1391,8 @@ export default function BudgetTracker() {
                 {r.memo && <div style={{ fontSize: 12, color: "var(--text-sub)", marginTop: 4 }}>{r.memo}</div>}
               </div>
               <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                <span style={{ fontSize: 15, fontWeight: 600, color: r.type === "income" ? "#00B87A" : "#F24565" }}>
-                  {r.type === "income" ? "+" : "-"}{formatNum(r.amount)}원
+                <span style={{ fontSize: 15, fontWeight: 600, color: r.type === "income" ? "var(--income)" : "var(--expense)" }}>
+                  {r.type === "income" ? "+" : "-"}{won(r.amount)}
                 </span>
                 <button onClick={() => openEditRec(r)} style={S.btnGhost}><Icon d={Icons.edit} size={15} /></button>
                 <button onClick={() => deleteRec(r.id)} style={S.btnGhost}><Icon d={Icons.trash} size={15} /></button>
@@ -1448,7 +1456,7 @@ export default function BudgetTracker() {
             <div key={cat} style={{ display: "flex", justifyContent: "space-between", padding: "8px 0", borderBottom: "1px solid var(--border-soft)" }}>
               <CatChip name={cat} colors={catColors} />
               <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                <span style={{ fontSize: 14, fontWeight: 600 }}>{formatNum(amt)}원</span>
+                <span style={{ fontSize: 14, fontWeight: 600 }}>{won(amt)}</span>
                 {/* [BUG FIX] deleteBudgetCat으로 중복 로직 제거 */}
                 <button onClick={() => deleteBudgetCat(cat)} style={S.btnGhost}><Icon d={Icons.x} size={14} /></button>
               </div>
@@ -1459,8 +1467,8 @@ export default function BudgetTracker() {
       <div style={S.card}>
         <span style={S.cardTitle}>백업 / 복원</span>
         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
-          <button onClick={exportBackup} style={S.btn("rgba(45,199,176,0.12)")}>JSON 백업</button>
-          <button onClick={() => restoreInputRef.current?.click()} style={S.btn("var(--input-bg)")}>JSON 복원</button>
+          <button onClick={exportBackup} style={S.btn("var(--accent-soft)", "var(--accent-strong)")}>JSON 백업</button>
+          <button onClick={() => restoreInputRef.current?.click()} style={S.btn("var(--input-bg)", "var(--text)")}>JSON 복원</button>
         </div>
         <input ref={restoreInputRef} type="file" accept="application/json" onChange={handleRestoreFile} style={{ display: "none" }} />
         {restorePreview && (
@@ -1477,10 +1485,10 @@ export default function BudgetTracker() {
       </div>
       {/* [NEW] 데이터 초기화 */}
       <div style={S.card}>
-        <span style={{ ...S.cardTitle, color: "#F24565" }}>위험 구역</span>
-        <button onClick={resetAllData} style={{ ...S.btn("rgba(242,69,101,0.10)"), color: "#F24565" }}>
+        <span style={{ ...S.cardTitle, color: "var(--expense)" }}>위험 구역</span>
+        <button onClick={resetAllData} style={{ ...S.btn("rgba(226,86,77,0.10)"), color: "var(--expense)" }}>
           <span style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 6 }}>
-            <Icon d={Icons.trash} size={16} color="#F24565" /> 거래 내역 초기화
+            <Icon d={Icons.trash} size={16} color="var(--expense)" /> 거래 내역 초기화
           </span>
         </button>
       </div>
@@ -1510,7 +1518,7 @@ export default function BudgetTracker() {
           { id: "settings", icon: Icons.settings, label: "설정" },
         ].map(n => (
           <button key={n.id} onClick={() => setTab(n.id)} style={S.navBtn(tab === n.id)}>
-            <Icon d={n.icon} size={22} color={tab === n.id ? "#2DC7B0" : "var(--text-muted)"} />
+            <Icon d={n.icon} size={22} color={tab === n.id ? "var(--accent)" : "var(--text-muted)"} />
             {n.label}
           </button>
         ))}
@@ -1519,14 +1527,14 @@ export default function BudgetTracker() {
       {/* [NEW] 위플 가계부 스타일 플로팅 추가 버튼 (FAB) */}
       {(tab === "home" || tab === "list") && (
         <div style={{ position: "fixed", bottom: "calc(90px + env(safe-area-inset-bottom, 0px))", left: 0, right: 0, display: "flex", justifyContent: "center", pointerEvents: "none", zIndex: 150 }}>
-          <div style={{ width: "100%", maxWidth: 520, display: "flex", justifyContent: "flex-end", padding: "0 20px" }}>
+          <div style={{ width: "100%", maxWidth: 520, display: "flex", justifyContent: "flex-end", padding: `0 ${GUTTER}px` }}>
             <button
               onClick={() => openAddTx(tab === "home" && selectedDate ? selectedDate : today())}
               style={{
                 pointerEvents: "auto", width: 56, height: 56, flexShrink: 0,
-                background: "#2DC7B0", borderRadius: 18, border: "none", color: "#fff",
+                background: "var(--accent)", borderRadius: 18, border: "none", color: "#fff",
                 display: "flex", alignItems: "center", justifyContent: "center",
-                boxShadow: "0 6px 20px rgba(45,199,176,0.35)", cursor: "pointer", transition: "transform 0.2s"
+                boxShadow: "0 6px 20px var(--accent-soft)", cursor: "pointer", transition: "transform 0.2s"
               }}
             >
               <Icon d={Icons.plus} size={28} />
@@ -1545,7 +1553,7 @@ export default function BudgetTracker() {
             { id: "csv", label: "CSV" },
           ].map((mode) => (
             <button key={mode.id} onClick={() => { setImportMode(mode.id); setImportItems([]); }}
-              style={{ ...S.btnSm(importMode === mode.id ? "rgba(45,199,176,0.12)" : "var(--input-bg)", importMode === mode.id ? "#2DC7B0" : "var(--text-sub)"), flex: 1, padding: "10px 0" }}>
+              style={{ ...S.btnSm(importMode === mode.id ? "var(--accent-soft)" : "var(--input-bg)", importMode === mode.id ? "var(--accent)" : "var(--text-sub)"), flex: 1, padding: "10px 0" }}>
               {mode.label}
             </button>
           ))}
@@ -1575,7 +1583,7 @@ export default function BudgetTracker() {
             </Field>
             <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
               <button onClick={() => parseCsvImport()} style={S.btn()}>CSV 분석</button>
-              <label style={{ ...S.btn("var(--input-bg)"), color: "var(--text)", textAlign: "center", cursor: "pointer" }}>
+              <label style={{ ...S.btn("var(--input-bg)", "var(--text)"), color: "var(--text)", textAlign: "center", cursor: "pointer" }}>
                 파일 선택
                 <input type="file" accept=".csv,.tsv,text/csv,text/tab-separated-values" onChange={handleCsvFile} style={{ display: "none" }} />
               </label>
@@ -1639,8 +1647,8 @@ export default function BudgetTracker() {
         <div style={{ display: "flex", gap: 8, marginBottom: 16 }}>
           {["expense", "income"].map(t => (
             <button key={t} onClick={() => { setFType(t); setFMainCat(t === "expense" ? DEFAULT_EXPENSE_MAIN : DEFAULT_EXPENSE_MAIN); setFCat(""); }} disabled={isSubmittingTx}
-              style={{ ...S.btnSm(fType === t ? (t === "expense" ? "rgba(242,69,101,0.12)" : "rgba(0,184,122,0.12)") : "var(--input-bg)",
-                fType === t ? (t === "expense" ? "#F24565" : "#00B87A") : "var(--text-sub)"), flex: 1, padding: "10px 0", fontSize: 15, opacity: isSubmittingTx ? 0.6 : 1, cursor: isSubmittingTx ? "not-allowed" : "pointer" }}>
+              style={{ ...S.btnSm(fType === t ? (t === "expense" ? "rgba(226,86,77,0.12)" : "rgba(46,158,107,0.12)") : "var(--input-bg)",
+                fType === t ? (t === "expense" ? "var(--expense)" : "var(--income)") : "var(--text-sub)"), flex: 1, padding: "10px 0", fontSize: 15, opacity: isSubmittingTx ? 0.6 : 1, cursor: isSubmittingTx ? "not-allowed" : "pointer" }}>
               {t === "expense" ? "지출" : "수입"}
             </button>
           ))}
@@ -1704,7 +1712,7 @@ export default function BudgetTracker() {
             <button
               onClick={() => submitTx({ keepOpen: true })}
               disabled={isSubmittingTx}
-              style={{ ...S.btn("var(--input-bg)"), color: "var(--text)", opacity: isSubmittingTx ? 0.7 : 1, cursor: isSubmittingTx ? "not-allowed" : "pointer" }}
+              style={{ ...S.btn("var(--input-bg)", "var(--text)"), color: "var(--text)", opacity: isSubmittingTx ? 0.7 : 1, cursor: isSubmittingTx ? "not-allowed" : "pointer" }}
             >
               {isSubmittingTx ? "저장 중..." : "계속입력"}
             </button>
@@ -1717,8 +1725,8 @@ export default function BudgetTracker() {
         <div style={{ display: "flex", gap: 8, marginBottom: 16 }}>
           {["expense", "income"].map(t => (
             <button key={t} onClick={() => { setRType(t); setRMainCat(t === "expense" ? DEFAULT_EXPENSE_MAIN : DEFAULT_EXPENSE_MAIN); setRCat(""); }}
-              style={{ ...S.btnSm(rType === t ? (t === "expense" ? "rgba(242,69,101,0.12)" : "rgba(0,184,122,0.12)") : "var(--input-bg)",
-                rType === t ? (t === "expense" ? "#F24565" : "#00B87A") : "var(--text-sub)"), flex: 1, padding: "10px 0", fontSize: 15 }}>
+              style={{ ...S.btnSm(rType === t ? (t === "expense" ? "rgba(226,86,77,0.12)" : "rgba(46,158,107,0.12)") : "var(--input-bg)",
+                rType === t ? (t === "expense" ? "var(--expense)" : "var(--income)") : "var(--text-sub)"), flex: 1, padding: "10px 0", fontSize: 15 }}>
               {t === "expense" ? "지출" : "수입"}
             </button>
           ))}
@@ -1757,7 +1765,7 @@ export default function BudgetTracker() {
             이번 달 생성된 내역도 같이 수정
           </label>
         )}
-        <button onClick={submitRec} style={S.btn("rgba(180,122,255,0.9)")}>{editRec ? "수정" : "등록"}</button>
+        <button onClick={submitRec} style={S.btn()}>{editRec ? "수정" : "등록"}</button>
       </Modal>
 
       {/* ── Category Modal ── */}
@@ -1765,8 +1773,8 @@ export default function BudgetTracker() {
         <div style={{ display: "flex", gap: 8, marginBottom: 16 }}>
           {["expense", "income"].map(t => (
             <button key={t} onClick={() => setNewCatType(t)}
-              style={{ ...S.btnSm(newCatType === t ? "rgba(45,199,176,0.12)" : "var(--input-bg)",
-                newCatType === t ? "#2DC7B0" : "var(--text-sub)"), flex: 1, padding: "10px 0", fontSize: 15 }}>
+              style={{ ...S.btnSm(newCatType === t ? "var(--accent-soft)" : "var(--input-bg)",
+                newCatType === t ? "var(--accent)" : "var(--text-sub)"), flex: 1, padding: "10px 0", fontSize: 15 }}>
               {t === "expense" ? "지출" : "수입"}
             </button>
           ))}
@@ -1818,7 +1826,7 @@ export default function BudgetTracker() {
               <div key={cat} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "8px 0" }}>
                 <CatChip name={cat} colors={catColors} />
                 <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                  <span style={{ fontWeight: 600 }}>{formatNum(amt)}원</span>
+                  <span style={{ fontWeight: 600 }}>{won(amt)}</span>
                   {/* [BUG FIX] deleteBudgetCat으로 통합 */}
                   <button onClick={() => deleteBudgetCat(cat)} style={S.btnGhost}>
                     <Icon d={Icons.x} size={14} />
