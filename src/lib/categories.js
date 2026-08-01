@@ -143,7 +143,7 @@ export const inferExpenseCategory = (category = '', memo = '') => {
   if (textHas(text, ['전자', '가전', '키보드', '이어폰'])) return { mainCategory: '쇼핑·생활용품', subCategory: '전자제품·소형가전' }
   if (textHas(text, ['선물', '꽃', '기념품'])) return { mainCategory: '쇼핑·생활용품', subCategory: '선물·기념품' }
   if (textHas(text, ['반려', '동물', '강아지', '고양이', '펫'])) return { mainCategory: '쇼핑·생활용품', subCategory: '반려동물' }
-  if (textHas(text, ['생활용품', '생필품', '휴지', '세제', '샴푸', '쿠팡', '쇼핑'])) return { mainCategory: '쇼핑·생활용품', subCategory: '생필품' }
+  if (textHas(text, ['생활용품', '생필품', '휴지', '세제', '샴푸', '쿠팡', '쇼핑', '편의점', 'gs25', 'cu ', '세븐일레븐', '다이소', '올리브영', '이마트', '홈플러스'])) return { mainCategory: '쇼핑·생활용품', subCategory: '생필품' }
 
   if (textHas(text, ['병원', '약국', '의료', '치과'])) return { mainCategory: '건강·의료', subCategory: '병원·약국' }
   if (textHas(text, ['헬스', '운동', 'pt', '필라테스'])) return { mainCategory: '건강·의료', subCategory: '운동·헬스' }

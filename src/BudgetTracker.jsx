@@ -4,6 +4,7 @@ import { buildBackupPayload, mergeBackupData, parseBackupPayload } from "./backu
 import { buildCsvPreview, guessCsvMapping, parseDelimitedText } from "./csvImport.js";
 import { useBudgetData } from "./hooks/useBudgetData.js";
 import { evaluateAmountExpression } from "./lib/calculator.js";
+import { countValid, parseQuickEntry } from "./lib/quickEntry.js";
 import { S, GUTTER, rampColor, won } from "./lib/theme.js";
 import {
   CATEGORY_COLORS,
@@ -179,7 +180,7 @@ function CatChip({ name, colors }) {
 // ── Transaction Row ──
 // A card per transaction, not a divider-separated list: the leading tile gives
 // the eye somewhere to land when scanning a long month.
-function TxRow({ tx, colors, onEdit, onDelete }) {
+function TxRow({ tx, colors, onEdit, onDelete, hideDate = false }) {
   const isIncome = tx.type === "income";
   const subCategory = tx.subCategory || tx.category;
   const tone = getCategoryColor(subCategory, colors);
@@ -203,7 +204,7 @@ function TxRow({ tx, colors, onEdit, onDelete }) {
           marginTop: 2, fontSize: 12, color: "var(--text-muted)",
           overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap",
         }}>
-          {[subCategory, tx.isRecurring ? "반복" : null, tx.date.slice(5)]
+          {[subCategory, tx.isRecurring ? "반복" : null, hideDate ? null : tx.date.slice(5)]
             .filter(Boolean).join(" · ")}
         </div>
       </div>
@@ -219,6 +220,51 @@ function TxRow({ tx, colors, onEdit, onDelete }) {
       </div>
     </div>
   );
+}
+
+// ── Day-grouped transaction list ──
+function groupByDate(list) {
+  const groups = new Map();
+  list.forEach((tx) => {
+    if (!groups.has(tx.date)) groups.set(tx.date, []);
+    groups.get(tx.date).push(tx);
+  });
+  return [...groups.entries()]
+    .sort((a, b) => b[0].localeCompare(a[0]))
+    .map(([date, items]) => ({
+      date,
+      items,
+      spent: items.filter((t) => t.type === "expense").reduce((sum, t) => sum + t.amount, 0),
+      earned: items.filter((t) => t.type === "income").reduce((sum, t) => sum + t.amount, 0),
+    }));
+}
+
+function DayGroupedList({ groups, colors, onEdit, onDelete, todayStr }) {
+  const weekday = ["일", "월", "화", "수", "목", "금", "토"];
+  return groups.map((group) => {
+    const d = parseLocalDate(group.date);
+    const isToday = group.date === todayStr;
+    return (
+      <div key={group.date} style={{ marginBottom: 14 }}>
+        <div style={{
+          display: "flex", justifyContent: "space-between", alignItems: "baseline",
+          padding: "0 4px 8px",
+        }}>
+          <span style={{ fontSize: 13, fontWeight: 700, color: isToday ? "var(--accent-strong)" : "var(--text-sub)" }}>
+            {isToday ? "오늘" : `${d.getMonth() + 1}월 ${d.getDate()}일 (${weekday[d.getDay()]})`}
+          </span>
+          <span style={{ fontSize: 12, color: "var(--text-muted)" }}>
+            {group.earned > 0 && <span style={{ color: "var(--income)" }}>+{won(group.earned)}</span>}
+            {group.earned > 0 && group.spent > 0 && " · "}
+            {group.spent > 0 && <span>−{won(group.spent)}</span>}
+          </span>
+        </div>
+        {group.items.map((tx) => (
+          <TxRow key={tx.id} tx={tx} colors={colors} onEdit={onEdit} onDelete={onDelete} hideDate />
+        ))}
+      </div>
+    );
+  });
 }
 
 // ── Donut Chart ──
@@ -539,6 +585,12 @@ export default function BudgetTracker() {
   const [fMemo, setFMemo] = useState("");
   const [showCalc, setShowCalc] = useState(false);
   const [calcExpr, setCalcExpr] = useState("");
+  const [txMode, setTxMode] = useState("quick");
+  const [quickText, setQuickText] = useState("");
+  // Keyed by the line itself, so correcting one row's category survives edits
+  // to the others.
+  const [quickOverrides, setQuickOverrides] = useState({});
+  const [isSavingQuick, setIsSavingQuick] = useState(false);
   // Order import
   const [importText, setImportText] = useState("");
   const [importItems, setImportItems] = useState([]);
@@ -704,11 +756,13 @@ export default function BudgetTracker() {
     const safeDate = typeof overrideDate === "string" ? overrideDate : today();
     setEditTx(null);
     setFType("expense"); setFAmount(""); setFMainCat(DEFAULT_EXPENSE_MAIN); setFCat(""); setFDate(safeDate); setFMemo("");
+    setQuickText(""); setTxMode("quick");
     setShowTxModal(true);
   };
   const openEditTx = (tx) => {
     const normalized = normalizeRecordCategory(tx);
     setEditTx(tx);
+    setTxMode("manual");
     setFType(normalized.type); setFAmount(String(normalized.amount));
     setFMainCat(normalized.type === "expense" ? normalized.mainCategory : DEFAULT_EXPENSE_MAIN);
     setFCat(normalized.subCategory || normalized.category); setFDate(normalized.date); setFMemo(normalized.memo || "");
@@ -751,6 +805,38 @@ export default function BudgetTracker() {
       window.setTimeout(() => amountInputRef.current?.focus(), 0);
     } finally {
       setIsSubmittingTx(false);
+    }
+  };
+
+  const quickItems = useMemo(
+    () => parseQuickEntry(quickText, { today: today(), makeId: (i) => `q-${i}` }),
+    [quickText],
+  );
+  const quickValidCount = countValid(quickItems);
+
+  const applyQuickOverride = (item) => {
+    const picked = quickOverrides[item.raw];
+    if (!picked || item.type === "income") return item;
+    return {
+      ...item,
+      mainCategory: findMainBySubCategory(picked) || item.mainCategory,
+      subCategory: picked,
+      category: picked,
+    };
+  };
+
+  const saveQuickEntries = async () => {
+    const drafts = quickItems.filter((item) => item.valid).map(applyQuickOverride);
+    if (!drafts.length) return;
+    setIsSavingQuick(true);
+    try {
+      await addTransactions(drafts.map(({ id: _id, raw: _raw, valid: _valid, ...draft }) => draft));
+      setQuickText("");
+      setQuickOverrides({});
+      setShowTxModal(false);
+      setToast({ message: `${drafts.length}건을 추가했어요` });
+    } finally {
+      setIsSavingQuick(false);
     }
   };
 
@@ -1294,7 +1380,13 @@ export default function BudgetTracker() {
       <div style={{ padding: `0 ${GUTTER}px` }}>
         {filteredTxs.length === 0
           ? <div style={S.empty}>내역이 없습니다</div>
-          : filteredTxs.map(tx => <TxRow key={tx.id} tx={tx} colors={catColors} onEdit={openEditTx} onDelete={deleteTx} />)
+          : <DayGroupedList
+              groups={groupByDate(filteredTxs)}
+              colors={catColors}
+              onEdit={openEditTx}
+              onDelete={deleteTx}
+              todayStr={today()}
+            />
         }
       </div>
       <div style={{ padding: `16px ${GUTTER}px` }}>
@@ -1679,6 +1771,111 @@ export default function BudgetTracker() {
 
       {/* ── Transaction Modal ── */}
       <Modal open={showTxModal} onClose={() => !isSubmittingTx && setShowTxModal(false)} title={editTx ? "내역 수정" : "내역 추가"} disableClose={isSubmittingTx}>
+        {!editTx && (
+          <div style={{ ...S.segment, margin: "0 0 18px", boxShadow: "none", background: "var(--input-bg)" }}>
+            {[["quick", "빠른 입력"], ["manual", "직접 입력"]].map(([id, label]) => (
+              <button key={id} onClick={() => setTxMode(id)} style={S.segmentBtn(txMode === id)}>
+                {label}
+              </button>
+            ))}
+          </div>
+        )}
+
+        {!editTx && txMode === "quick" ? (
+          <>
+            <div style={{ fontSize: 14, color: "var(--text-sub)", marginBottom: 10, lineHeight: 1.55 }}>
+              한 줄에 하나씩, 말하듯이 적으면 알아서 분류해요.
+              <div style={{ fontSize: 12, color: "var(--text-muted)", marginTop: 4 }}>
+                점심 12000 · 어제 스타벅스 4,500원 · 8/1 월세 62만 · 월급 3200000
+              </div>
+            </div>
+            <textarea
+              style={{ ...S.input, minHeight: 110, resize: "vertical", lineHeight: 1.6 }}
+              placeholder={"점심 12000\n스타벅스 4500원"}
+              value={quickText}
+              onChange={(e) => setQuickText(e.target.value)}
+            />
+
+            {quickItems.length > 0 && (
+              <div style={{ marginTop: 14 }}>
+                {quickItems.map((item) => {
+                  if (!item.valid) {
+                    return (
+                      <div key={item.id} style={{ ...S.row, background: "rgba(226,86,77,0.08)" }}>
+                        <div style={{ flex: 1, minWidth: 0 }}>
+                          <div style={{ fontSize: 14, color: "var(--text)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                            {item.raw}
+                          </div>
+                          <div style={{ fontSize: 12, color: "var(--expense)", marginTop: 2 }}>{item.reason}</div>
+                        </div>
+                      </div>
+                    );
+                  }
+                  const shown = applyQuickOverride(item);
+                  const tone = getCategoryColor(shown.subCategory, catColors);
+                  return (
+                    <div key={item.id} style={{ ...S.row, flexWrap: "wrap" }}>
+                      <div style={S.rowIcon(tone + "24")}>
+                        <span style={{ fontSize: 14, fontWeight: 800, color: tone }}>
+                          {String(shown.subCategory || "?").slice(0, 1)}
+                        </span>
+                      </div>
+                      <div style={{ flex: 1, minWidth: 0 }}>
+                        <div style={{ fontSize: 15, fontWeight: 600, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                          {shown.memo}
+                        </div>
+                        <div style={{ fontSize: 12, color: "var(--text-muted)", marginTop: 2 }}>
+                          {shown.date.slice(5)} · {shown.subCategory}
+                        </div>
+                      </div>
+                      <div style={{
+                        fontSize: 15, fontWeight: 700, whiteSpace: "nowrap", flexShrink: 0,
+                        color: shown.type === "income" ? "var(--income)" : "var(--text)",
+                      }}>
+                        {shown.type === "income" ? "+" : "−"}{won(shown.amount)}
+                      </div>
+                      {shown.type === "expense" && (
+                        <div style={{ flexBasis: "100%" }}>
+                        <select
+                          style={{
+                            ...S.select, marginTop: 8, fontSize: 13, padding: "8px 30px 8px 12px",
+                            background: "var(--bg-surface)", border: "1px solid var(--border-soft)",
+                            borderRadius: 999, width: "auto", maxWidth: "100%",
+                            color: "var(--text-sub)", fontWeight: 600, cursor: "pointer",
+                            backgroundImage:
+                              "url(\"data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%236b7f86' stroke-width='3' stroke-linecap='round'><path d='M6 9l6 6 6-6'/></svg>\")",
+                            backgroundRepeat: "no-repeat",
+                            backgroundPosition: "right 11px center",
+                          }}
+                          value={shown.subCategory}
+                          onChange={(e) => setQuickOverrides((prev) => ({ ...prev, [item.raw]: e.target.value }))}
+                        >
+                          {EXPENSE_MAIN_CATEGORIES.flatMap((main) => getExpenseSubCategories(main)).map((c) => (
+                            <option key={c} value={c} style={{ color: "#000" }}>{c}</option>
+                          ))}
+                        </select>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+
+            <button
+              onClick={saveQuickEntries}
+              disabled={!quickValidCount || isSavingQuick}
+              style={{
+                ...S.btn(), marginTop: 14,
+                opacity: !quickValidCount || isSavingQuick ? 0.5 : 1,
+                cursor: !quickValidCount ? "not-allowed" : "pointer",
+              }}
+            >
+              {isSavingQuick ? "저장 중..." : quickValidCount ? `${quickValidCount}건 저장` : "저장"}
+            </button>
+          </>
+        ) : (
+        <>
         <div style={{ display: "flex", gap: 8, marginBottom: 16 }}>
           {["expense", "income"].map(t => (
             <button key={t} onClick={() => { setFType(t); setFMainCat(t === "expense" ? DEFAULT_EXPENSE_MAIN : DEFAULT_EXPENSE_MAIN); setFCat(""); }} disabled={isSubmittingTx}
@@ -1752,6 +1949,8 @@ export default function BudgetTracker() {
               {isSubmittingTx ? "저장 중..." : "계속입력"}
             </button>
           </div>
+        )}
+        </>
         )}
       </Modal>
 
