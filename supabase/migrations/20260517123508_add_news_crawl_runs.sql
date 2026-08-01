@@ -1,0 +1,14 @@
+-- Placeholder. Intentionally does nothing.
+--
+-- This Supabase project is shared with other apps of the same author. This
+-- version was applied to the database by the "뉴스 요약" app (table:
+-- news_crawl_runs) and recorded in supabase_migrations.schema_migrations, but its SQL
+-- lives in that app's repository, not this one.
+--
+-- `supabase db push` aborts when the remote history contains a version with no
+-- local file, so without this stub every migration from this repository is
+-- blocked. Nothing is reproduced here: the change is already applied, and
+-- re-running it from here could conflict with the app that owns it.
+--
+-- If that app and its tables are ever removed, delete this file and the
+-- matching row in supabase_migrations.schema_migrations together.
