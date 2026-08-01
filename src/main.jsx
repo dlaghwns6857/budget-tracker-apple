@@ -1,9 +1,12 @@
 import React from 'react'
 import ReactDOM from 'react-dom/client'
 import BudgetTracker from './BudgetTracker.jsx'
+import AuthGate from './components/AuthGate.jsx'
 
 ReactDOM.createRoot(document.getElementById('root')).render(
   <React.StrictMode>
-    <BudgetTracker />
-  </React.StrictMode>
+    <AuthGate>
+      <BudgetTracker />
+    </AuthGate>
+  </React.StrictMode>,
 )

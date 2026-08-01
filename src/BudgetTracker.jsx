@@ -2,88 +2,33 @@ import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { inferKnownExpenseCategory } from "./categoryRules.js";
 import { buildBackupPayload, mergeBackupData, parseBackupPayload } from "./backup.js";
 import { buildCsvPreview, guessCsvMapping, parseDelimitedText } from "./csvImport.js";
+import { useBudgetData } from "./hooks/useBudgetData.js";
+import { evaluateAmountExpression } from "./lib/calculator.js";
+import {
+  CATEGORY_COLORS,
+  DEFAULT_EXPENSE_CATEGORIES,
+  DEFAULT_EXPENSE_MAIN,
+  DEFAULT_INCOME_CATEGORIES,
+  EXPENSE_MAIN_CATEGORIES,
+  buildCategoryColorMap,
+  findMainBySubCategory,
+  getCategoryColor,
+  getExpenseSubCategories,
+  isActualExpense,
+  normalizeRecordCategory,
+} from "./lib/categories.js";
 
-// ─── Constants ───────────────────────────────────────────────────────
-const EXPENSE_CATEGORY_TREE = {
-  "주거·공과금": ["월세·대출이자", "관리비", "전기·가스·수도", "생활설비"],
-  "식비": ["집밥·식재료", "외식", "배달", "카페·간식", "술·유흥성 식비"],
-  "교통·이동": ["대중교통", "택시·대리", "차량유지", "주유·충전", "주차·하이패스"],
-  "통신·디지털": ["휴대폰요금", "인터넷·TV", "기기·수리", "클라우드·앱결제"],
-  "구독서비스": ["AI 구독", "영상 구독", "음악·오디오", "쇼핑멤버십", "배달멤버십", "뉴스·학습구독", "기타 구독"],
-  "쇼핑·생활용품": ["생필품", "의류·잡화", "뷰티·미용", "전자제품·소형가전", "선물·기념품", "반려동물"],
-  "건강·의료": ["병원·약국", "운동·헬스", "영양제·건강식품", "심리·상담"],
-  "여가·관계": ["문화생활", "여행·숙박", "취미", "모임·경조사", "데이트"],
-  "금융·보험·세금": ["보험료", "세금·공과", "수수료·이자", "벌금·과태료"],
-  "자기계발·투자성 지출": ["교육·강의", "도서·자료", "업무도구", "자격증·시험", "커리어투자"],
-  "자산이동·충전": ["카드값 납부", "계좌이체", "간편결제 충전", "지역화폐 충전", "현금인출", "투자금 이동"],
-  "일회성·예비비": ["가전·가구 대형구매", "이사·수리", "가족지원", "분실·사고", "기타 예외지출"]
-};
-
-const EXPENSE_MAIN_CATEGORIES = Object.keys(EXPENSE_CATEGORY_TREE);
-const DEFAULT_EXPENSE_MAIN = "식비";
-const DEFAULT_EXPENSE_CATEGORIES = EXPENSE_MAIN_CATEGORIES.flatMap((main) => EXPENSE_CATEGORY_TREE[main]);
-
-const DEFAULT_INCOME_CATEGORIES = [
-  "월급", "부수입", "용돈", "상여금", "금융소득", "중고거래", "기타수입"
-];
-
-const CATEGORY_COLORS = {
-  "주거·공과금": "#45B7D1", "식비": "#FF6B6B", "교통·이동": "#4ECDC4", "통신·디지털": "#96CEB4",
-  "구독서비스": "#DDA0DD", "쇼핑·생활용품": "#F7DC6F", "건강·의료": "#98D8C8", "여가·관계": "#BB8FCE",
-  "금융·보험·세금": "#82E0AA", "자기계발·투자성 지출": "#85C1E9", "자산이동·충전": "#A3AAB8", "일회성·예비비": "#7F8CFF",
-  "월세·대출이자": "#45B7D1", "관리비": "#7EB7D6", "전기·가스·수도": "#8AC6D1", "생활설비": "#9AD0E6",
-  "집밥·식재료": "#FF8A8A", "외식": "#FF6B6B", "배달": "#FF7A59", "카페·간식": "#E59866", "술·유흥성 식비": "#C96A6A",
-  "대중교통": "#4ECDC4", "택시·대리": "#53A8E8", "차량유지": "#6FB7B2", "주유·충전": "#F6A04D", "주차·하이패스": "#72B7D2",
-  "휴대폰요금": "#96CEB4", "인터넷·TV": "#86BFA9", "기기·수리": "#A7C7E7", "클라우드·앱결제": "#91A7FF",
-  "AI 구독": "#B47AFF", "영상 구독": "#DDA0DD", "음악·오디오": "#C084FC", "쇼핑멤버십": "#F7B267", "배달멤버십": "#FF8C42", "뉴스·학습구독": "#85C1E9", "기타 구독": "#B5A7D6",
-  "생필품": "#FFB347", "의류·잡화": "#F7DC6F", "뷰티·미용": "#F5A6C8", "전자제품·소형가전": "#8EA7E9", "선물·기념품": "#F1948A", "반려동물": "#D2B48C",
-  "병원·약국": "#98D8C8", "운동·헬스": "#82E0AA", "영양제·건강식품": "#9BDAB0", "심리·상담": "#A3C8E8",
-  "문화생활": "#BB8FCE", "여행·숙박": "#6C9CFF", "취미": "#BFA8E0", "모임·경조사": "#F1948A", "데이트": "#FF8BA5",
-  "보험료": "#82E0AA", "세금·공과": "#96D4AE", "수수료·이자": "#D4B088", "벌금·과태료": "#F24565",
-  "교육·강의": "#85C1E9", "도서·자료": "#A3C0E0", "업무도구": "#6C9CFF", "자격증·시험": "#5E60CE", "커리어투자": "#2A9D8F",
-  "카드값 납부": "#A3AAB8", "계좌이체": "#B8C0CC", "간편결제 충전": "#A7B4C4", "지역화폐 충전": "#9DA7B6", "현금인출": "#B0B8C4", "투자금 이동": "#7F8C8D",
-  "가전·가구 대형구매": "#7F8CFF", "이사·수리": "#8EA7E9", "가족지원": "#E59866", "분실·사고": "#F1948A", "기타 예외지출": "#B5B5E0",
-  "월급": "#2ECC71", "부수입": "#27AE60", "용돈": "#1ABC9C",
-  "상여금": "#F39C12", "금융소득": "#3498DB", "중고거래": "#9B59B6", "기타수입": "#FF8C42"
-};
-
-const CATEGORY_COLOR_PALETTE = [
-  "#FF6B6B", "#4ECDC4", "#45B7D1", "#F7B267", "#7F8CFF", "#2ECC71",
-  "#B47AFF", "#FF8C42", "#FF5D8F", "#00C2A8", "#FFD166", "#5E60CE",
-  "#2A9D8F", "#E76F51", "#6C9CFF", "#F28482", "#84A59D", "#F6BD60"
-];
-
-const PASTEL_CATEGORIES = {
-  ...CATEGORY_COLORS,
-  "월급": "#96D4AE",
-  "부수입": "#9BDAB0",
-  "용돈": "#8FD9D0",
-  "상여금": "#FFC996",
-  "금융소득": "#A3C8E8",
-  "중고거래": "#C9A3E0",
-  "기타수입": "#FFBE8A",
-};
-
-const STORAGE_KEYS = {
-  transactions: "transactions",
-  recurring: "recurring",
-  expenseCategories: "expense-cats",
-  incomeCategories: "income-cats",
-  budgets: "budgets",
-  categoryColors: "cat-colors"
-};
 const THEME_KEY = "ui-theme-mode";
 
 // ─── Helpers ─────────────────────────────────────────────────────────
-// [BUG FIX] crypto.randomUUID 사용으로 ID 충돌 방지
 const genId = () =>
   typeof crypto !== "undefined" && crypto.randomUUID
     ? crypto.randomUUID()
     : Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 
-const formatNum = (n) => n.toLocaleString("ko-KR");
+const formatNum = (n) => Number(n || 0).toLocaleString("ko-KR");
 
-// [BUG FIX] today()를 로컬 타임존 기준으로 계산 (UTC 기준 날짜 어긋남 방지)
+// Local-timezone dates throughout: a UTC-based today() rolls over at 09:00 KST.
 const today = () => {
   const d = new Date();
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
@@ -91,7 +36,6 @@ const today = () => {
 
 const getYM = (d) => d.slice(0, 7);
 
-// [BUG FIX] 날짜 파싱을 로컬 타임존 기준으로 처리
 const parseLocalDate = (dateStr) => new Date(dateStr + "T00:00:00");
 const getDaysInMonth = (ym) => {
   const [y, m] = ym.split("-").map(Number);
@@ -102,137 +46,8 @@ const getRecurringDateForMonth = (ym, day) => {
   return `${ym}-${String(clampedDay).padStart(2, "0")}`;
 };
 
-// [BUG FIX] CSV 필드 이스케이프 (쉼표/따옴표 포함된 메모 깨짐 방지)
+// Quote every free-text CSV field so commas and quotes in memos survive.
 const csvEscape = (v) => `"${String(v).replace(/"/g, '""')}"`;
-
-const getCategoryColor = (name, colors = {}) => {
-  if (colors[name]) return colors[name];
-  if (PASTEL_CATEGORIES[name]) return PASTEL_CATEGORIES[name];
-  if (CATEGORY_COLORS[name]) return CATEGORY_COLORS[name];
-  const hash = Array.from(name).reduce((sum, char) => sum + char.charCodeAt(0), 0);
-  return CATEGORY_COLOR_PALETTE[hash % CATEGORY_COLOR_PALETTE.length];
-};
-
-const buildCategoryColorMap = (categories, existingColors = {}) => {
-  const nextColors = { ...existingColors };
-  categories.forEach((name) => {
-    if (!nextColors[name]) {
-      nextColors[name] = getCategoryColor(name, nextColors);
-    }
-  });
-  return nextColors;
-};
-
-const getExpenseSubCategories = (mainCategory) =>
-  EXPENSE_CATEGORY_TREE[mainCategory] || EXPENSE_CATEGORY_TREE[DEFAULT_EXPENSE_MAIN];
-
-const findMainBySubCategory = (subCategory) =>
-  EXPENSE_MAIN_CATEGORIES.find((main) => EXPENSE_CATEGORY_TREE[main].includes(subCategory));
-
-const textHas = (text, keywords) => keywords.some((keyword) => text.includes(keyword));
-
-const inferExpenseCategory = (category = "", memo = "") => {
-  const current = String(category || "").trim();
-  const text = `${current} ${memo || ""}`.toLowerCase();
-  const known = inferKnownExpenseCategory(current, memo);
-  if (known) return { mainCategory: known.mainCategory, subCategory: known.subCategory };
-  const exactMain = findMainBySubCategory(current);
-  if (exactMain) return { mainCategory: exactMain, subCategory: current };
-
-  if (textHas(text, ["카드값", "카드대금", "카드 납부", "선결제", "리볼빙"])) return { mainCategory: "자산이동·충전", subCategory: "카드값 납부" };
-  if (textHas(text, ["계좌이체", "이체", "생활비통장", "비상금"])) return { mainCategory: "자산이동·충전", subCategory: "계좌이체" };
-  if (textHas(text, ["카카오페이 충전", "네이버페이 충전", "토스머니", "페이 충전"])) return { mainCategory: "자산이동·충전", subCategory: "간편결제 충전" };
-  if (textHas(text, ["동백전", "지역화폐", "제로페이", "상품권 충전"])) return { mainCategory: "자산이동·충전", subCategory: "지역화폐 충전" };
-  if (textHas(text, ["atm", "현금인출", "출금"])) return { mainCategory: "자산이동·충전", subCategory: "현금인출" };
-  if (textHas(text, ["증권", "주식", "코인", "isa", "투자금"])) return { mainCategory: "자산이동·충전", subCategory: "투자금 이동" };
-
-  if (textHas(text, ["월세", "전세", "대출이자"])) return { mainCategory: "주거·공과금", subCategory: "월세·대출이자" };
-  if (textHas(text, ["관리비", "주거/관리비"])) return { mainCategory: "주거·공과금", subCategory: "관리비" };
-  if (textHas(text, ["전기", "가스", "수도"])) return { mainCategory: "주거·공과금", subCategory: "전기·가스·수도" };
-  if (textHas(text, ["도어락", "수리", "설비", "전구"])) return { mainCategory: "주거·공과금", subCategory: "생활설비" };
-
-  if (textHas(text, ["배민", "배달", "요기요", "쿠팡이츠"])) return { mainCategory: "식비", subCategory: "배달" };
-  if (textHas(text, ["카페", "커피", "스타벅스", "메가커피", "간식", "빵", "디저트"])) return { mainCategory: "식비", subCategory: "카페·간식" };
-  if (textHas(text, ["술", "포차", "맥주", "와인", "소주", "유흥"])) return { mainCategory: "식비", subCategory: "술·유흥성 식비" };
-  if (textHas(text, ["마트", "식재료", "장보기", "반찬", "정육", "채소"])) return { mainCategory: "식비", subCategory: "집밥·식재료" };
-  if (textHas(text, ["식비", "외식", "식당", "점심", "저녁", "음식"])) return { mainCategory: "식비", subCategory: "외식" };
-
-  if (textHas(text, ["택시", "대리", "타다"])) return { mainCategory: "교통·이동", subCategory: "택시·대리" };
-  if (textHas(text, ["주유", "충전소", "lpg"])) return { mainCategory: "교통·이동", subCategory: "주유·충전" };
-  if (textHas(text, ["주차", "하이패스", "통행료"])) return { mainCategory: "교통·이동", subCategory: "주차·하이패스" };
-  if (textHas(text, ["세차", "정비", "타이어", "차량"])) return { mainCategory: "교통·이동", subCategory: "차량유지" };
-  if (textHas(text, ["교통", "버스", "지하철", "교통카드"])) return { mainCategory: "교통·이동", subCategory: "대중교통" };
-
-  if (textHas(text, ["휴대폰", "skt", "kt", "lgu", "통신"])) return { mainCategory: "통신·디지털", subCategory: "휴대폰요금" };
-  if (textHas(text, ["인터넷", "iptv", "tv"])) return { mainCategory: "통신·디지털", subCategory: "인터넷·TV" };
-  if (textHas(text, ["icloud", "google one", "앱스토어", "플레이스토어", "클라우드"])) return { mainCategory: "통신·디지털", subCategory: "클라우드·앱결제" };
-  if (textHas(text, ["충전기", "케이블", "기기", "수리"])) return { mainCategory: "통신·디지털", subCategory: "기기·수리" };
-
-  if (textHas(text, ["chatgpt", "claude", "perplexity", "openai", "ai"])) return { mainCategory: "구독서비스", subCategory: "AI 구독" };
-  if (textHas(text, ["넷플릭스", "netflix", "유튜브", "youtube", "티빙", "웨이브", "디즈니"])) return { mainCategory: "구독서비스", subCategory: "영상 구독" };
-  if (textHas(text, ["멜론", "spotify", "스포티파이", "음악", "오디오", "윌라"])) return { mainCategory: "구독서비스", subCategory: "음악·오디오" };
-  if (textHas(text, ["쿠팡와우", "와우", "네이버플러스", "컬리멤버스"])) return { mainCategory: "구독서비스", subCategory: "쇼핑멤버십" };
-  if (textHas(text, ["배민클럽", "요기패스", "배달멤버십"])) return { mainCategory: "구독서비스", subCategory: "배달멤버십" };
-  if (textHas(text, ["클래스101", "리디셀렉트", "뉴스", "신문", "학습구독"])) return { mainCategory: "구독서비스", subCategory: "뉴스·학습구독" };
-  if (textHas(text, ["구독", "멤버십", "서비스"])) return { mainCategory: "구독서비스", subCategory: "기타 구독" };
-
-  if (textHas(text, ["화장품", "미용", "네일", "헤어", "뷰티"])) return { mainCategory: "쇼핑·생활용품", subCategory: "뷰티·미용" };
-  if (textHas(text, ["옷", "의류", "신발", "가방", "잡화"])) return { mainCategory: "쇼핑·생활용품", subCategory: "의류·잡화" };
-  if (textHas(text, ["전자", "가전", "키보드", "이어폰"])) return { mainCategory: "쇼핑·생활용품", subCategory: "전자제품·소형가전" };
-  if (textHas(text, ["선물", "꽃", "기념품"])) return { mainCategory: "쇼핑·생활용품", subCategory: "선물·기념품" };
-  if (textHas(text, ["반려", "동물", "강아지", "고양이", "펫"])) return { mainCategory: "쇼핑·생활용품", subCategory: "반려동물" };
-  if (textHas(text, ["생활용품", "생필품", "휴지", "세제", "샴푸", "쿠팡", "쇼핑"])) return { mainCategory: "쇼핑·생활용품", subCategory: "생필품" };
-
-  if (textHas(text, ["병원", "약국", "의료", "치과"])) return { mainCategory: "건강·의료", subCategory: "병원·약국" };
-  if (textHas(text, ["헬스", "운동", "pt", "필라테스"])) return { mainCategory: "건강·의료", subCategory: "운동·헬스" };
-  if (textHas(text, ["영양제", "비타민", "유산균", "단백질"])) return { mainCategory: "건강·의료", subCategory: "영양제·건강식품" };
-
-  if (textHas(text, ["여행", "숙박", "호텔", "항공", "렌터카"])) return { mainCategory: "여가·관계", subCategory: "여행·숙박" };
-  if (textHas(text, ["영화", "공연", "전시", "문화"])) return { mainCategory: "여가·관계", subCategory: "문화생활" };
-  if (textHas(text, ["게임", "취미", "악기"])) return { mainCategory: "여가·관계", subCategory: "취미" };
-  if (textHas(text, ["경조사", "축의", "조의", "모임", "회비"])) return { mainCategory: "여가·관계", subCategory: "모임·경조사" };
-  if (textHas(text, ["데이트", "기념일"])) return { mainCategory: "여가·관계", subCategory: "데이트" };
-
-  if (textHas(text, ["보험"])) return { mainCategory: "금융·보험·세금", subCategory: "보험료" };
-  if (textHas(text, ["세금", "주민세", "자동차세"])) return { mainCategory: "금융·보험·세금", subCategory: "세금·공과" };
-  if (textHas(text, ["수수료", "이자", "연체"])) return { mainCategory: "금융·보험·세금", subCategory: "수수료·이자" };
-  if (textHas(text, ["벌금", "과태료", "범칙금"])) return { mainCategory: "금융·보험·세금", subCategory: "벌금·과태료" };
-
-  if (textHas(text, ["강의", "학원", "교육"])) return { mainCategory: "자기계발·투자성 지출", subCategory: "교육·강의" };
-  if (textHas(text, ["책", "도서", "전자책", "자료"])) return { mainCategory: "자기계발·투자성 지출", subCategory: "도서·자료" };
-  if (textHas(text, ["업무", "툴", "노션", "개발", "템플릿"])) return { mainCategory: "자기계발·투자성 지출", subCategory: "업무도구" };
-  if (textHas(text, ["자격증", "시험", "토익", "접수비"])) return { mainCategory: "자기계발·투자성 지출", subCategory: "자격증·시험" };
-
-  if (textHas(text, ["가구", "냉장고", "침대", "책상"])) return { mainCategory: "일회성·예비비", subCategory: "가전·가구 대형구매" };
-  if (textHas(text, ["이사", "도배", "수리"])) return { mainCategory: "일회성·예비비", subCategory: "이사·수리" };
-  if (textHas(text, ["가족", "부모님", "지원"])) return { mainCategory: "일회성·예비비", subCategory: "가족지원" };
-  if (textHas(text, ["분실", "사고"])) return { mainCategory: "일회성·예비비", subCategory: "분실·사고" };
-
-  return { mainCategory: "일회성·예비비", subCategory: "기타 예외지출" };
-};
-
-const normalizeRecordCategory = (item) => {
-  if (item.type === "income") {
-    const subCategory = item.subCategory || item.category || DEFAULT_INCOME_CATEGORIES[0];
-    return { ...item, mainCategory: "수입", subCategory, category: subCategory };
-  }
-  const inferred = inferExpenseCategory(item.subCategory || item.category, item.memo);
-  return { ...item, ...inferred, category: inferred.subCategory };
-};
-
-const normalizeBudgetMap = (buds = {}) => Object.fromEntries(
-  Object.entries(buds || {}).map(([ym, monthBudget]) => {
-    const next = {};
-    Object.entries(monthBudget || {}).forEach(([cat, amount]) => {
-      const { subCategory } = inferExpenseCategory(cat);
-      next[subCategory] = (next[subCategory] || 0) + amount;
-    });
-    return [ym, next];
-  })
-);
-
-const isActualExpense = (tx) =>
-  tx.type === "expense" && (tx.mainCategory || findMainBySubCategory(tx.category)) !== "자산이동·충전";
 
 const IGNORE_ORDER_LINES = [
   "주문상세", "결제금액", "배달 완료", "주문 완료", "영수증", "리뷰 쓰기", "재주문하기",
@@ -301,19 +116,7 @@ const parseOrderText = (rawText, fallbackYear) => {
   }).filter((item) => item.amount > 0 && item.date);
 };
 
-const evaluateAmountExpression = (expr) => {
-  const normalized = String(expr || "").replace(/,/g, "").replace(/\s+/g, "");
-  if (!/^[0-9+\-*/().]+$/.test(normalized)) return null;
-  try {
-    const value = Function(`"use strict"; return (${normalized})`)();
-    return Number.isFinite(value) && value > 0 ? Math.round(value) : null;
-  } catch {
-    return null;
-  }
-};
 
-// ─── Storage Helper (Supabase) ──────────────────────────────────
-import { load, save } from './db.js';
 
 // ─── Icons (inline SVG) ─────────────────────────────────────────────
 const Icon = ({ d, size = 20, color = "currentColor", ...props }) => (
@@ -423,16 +226,22 @@ function TxRow({ tx, colors, onEdit, onDelete }) {
 function DonutChart({ data }) {
   if (!data.length) return null;
   const total = data.reduce((s, d) => s + d.value, 0);
-  let cum = 0;
   const size = 140, cx = 70, cy = 70, r = 54, sw = 24;
+  // Offsets are precomputed rather than accumulated inside the map callback,
+  // which would mutate a captured local while React is rendering.
+  const segments = data.reduce((acc, d) => {
+    const pct = d.value / total;
+    const previous = acc[acc.length - 1];
+    acc.push({ ...d, pct, start: previous ? previous.start + previous.pct : 0 });
+    return acc;
+  }, []);
   return (
     <div style={{ display: "flex", alignItems: "center", gap: 20, flexWrap: "wrap" }}>
       <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`}>
-        {data.map((d, i) => {
-          const pct = d.value / total;
+        {segments.map((d, i) => {
+          const pct = d.pct;
           const dashLen = 2 * Math.PI * r;
-          const offset = cum * dashLen;
-          cum += pct;
+          const offset = d.start * dashLen;
           return (
             <circle key={i} cx={cx} cy={cy} r={r} fill="none"
               stroke={d.color} strokeWidth={sw}
@@ -528,7 +337,8 @@ function Calendar({ month, transactions, onDateClick, selectedDate }) {
       const day = parseInt(t.date.slice(8, 10));
       if (!map[day]) map[day] = { income: 0, expense: 0 };
       if (t.type === "income") map[day].income += t.amount;
-      else map[day].expense += t.amount;
+      // Same predicate the monthly summary uses, so the two agree.
+      else if (isActualExpense(t)) map[day].expense += t.amount;
     });
     return map;
   }, [transactions]);
@@ -662,15 +472,18 @@ export default function BudgetTracker() {
     if (typeof window === "undefined") return "light";
     return localStorage.getItem(THEME_KEY) || "light";
   });
-  const [loaded, setLoaded] = useState(false);
   const [tab, setTab] = useState("home");
   const [month, setMonth] = useState(getYM(today()));
-  const [transactions, setTransactions] = useState([]);
-  const [recurring, setRecurring] = useState([]);
-  const [expCats, setExpCats] = useState(DEFAULT_EXPENSE_CATEGORIES);
-  const [incCats, setIncCats] = useState(DEFAULT_INCOME_CATEGORIES);
-  const [catColors, setCatColors] = useState(CATEGORY_COLORS);
-  const [budgets, setBudgets] = useState({});
+  const [toastState, setToastState] = useState(null);
+  const showNotice = useCallback((message) => setToastState({ message }), []);
+
+  // All persisted state and every write to it lives in this hook.
+  const {
+    loaded, transactions, recurring, expCats, incCats, budgets, catColors, pendingWrites,
+    addTransaction, updateTransaction, deleteTransaction, addTransactions, clearTransactions,
+    saveRecurring, deleteRecurring, addCategory, deleteCategory, setCategoryColor,
+    setBudget, deleteBudget, setMonthBudgets, restoreBackup,
+  } = useBudgetData({ onNotice: showNotice });
   const [showTxModal, setShowTxModal] = useState(false);
   const [showRecModal, setShowRecModal] = useState(false);
   const [showCatModal, setShowCatModal] = useState(false);
@@ -686,8 +499,9 @@ export default function BudgetTracker() {
   const [filterRecurring, setFilterRecurring] = useState("all");
   const [dateFrom, setDateFrom] = useState("");
   const [dateTo, setDateTo] = useState("");
-  const [toast, setToast] = useState(null);   // [NEW] 토스트
-  const hideToast = useCallback(() => setToast(null), []);
+  const toast = toastState;
+  const setToast = setToastState;
+  const hideToast = useCallback(() => setToastState(null), []);
 
   // Form state
   const [fType, setFType] = useState("expense");
@@ -769,154 +583,21 @@ export default function BudgetTracker() {
     };
   }, [showTxModal, showRecModal, showCatModal, showBudgetModal, showImportModal]);
 
-  // ── Load Data ──
-  useEffect(() => {
-    (async () => {
-      const [txs, recs, ecs, ics, buds, cols] = await Promise.all([
-        load(STORAGE_KEYS.transactions, []),
-        load(STORAGE_KEYS.recurring, []),
-        load(STORAGE_KEYS.expenseCategories, DEFAULT_EXPENSE_CATEGORIES),
-        load(STORAGE_KEYS.incomeCategories, DEFAULT_INCOME_CATEGORIES),
-        load(STORAGE_KEYS.budgets, {}),
-        load(STORAGE_KEYS.categoryColors, CATEGORY_COLORS),
-      ]);
-      const normalizedTxs = (txs || []).map(normalizeRecordCategory);
-      const normalizedRecs = (recs || []).map(normalizeRecordCategory);
-      const normalizedBudgets = normalizeBudgetMap(buds);
-      const defaultExpenseCats = DEFAULT_EXPENSE_CATEGORIES;
-
-      setTransactions(normalizedTxs);
-      setRecurring(normalizedRecs);
-
-      setExpCats(defaultExpenseCats);
-      setIncCats(ics && ics.length > 0 ? ics : DEFAULT_INCOME_CATEGORIES);
-      setBudgets(normalizedBudgets);
-      setCatColors(buildCategoryColorMap([...EXPENSE_MAIN_CATEGORIES, ...defaultExpenseCats, ...(ics && ics.length > 0 ? ics : DEFAULT_INCOME_CATEGORIES)], cols));
-      setLoaded(true);
-
-      if (JSON.stringify(txs || []) !== JSON.stringify(normalizedTxs)) save(STORAGE_KEYS.transactions, normalizedTxs);
-      if (JSON.stringify(recs || []) !== JSON.stringify(normalizedRecs)) save(STORAGE_KEYS.recurring, normalizedRecs);
-      if (JSON.stringify(buds || {}) !== JSON.stringify(normalizedBudgets)) save(STORAGE_KEYS.budgets, normalizedBudgets);
-      if (JSON.stringify(ecs || []) !== JSON.stringify(defaultExpenseCats)) save(STORAGE_KEYS.expenseCategories, defaultExpenseCats);
-    })();
-  }, []);
-
-  // ── [BUG FIX] Auto-apply recurring
-  // functional setState 사용으로 stale closure 방지 (transactions를 deps에서 제거)
-  useEffect(() => {
-    if (!loaded || !recurring.length) return;
-    const ym = getYM(today());
-    setTransactions(prev => {
-      const existingRecIds = prev
-        .filter(t => t.recurringId && getYM(t.date) === ym)
-        .map(t => t.recurringId);
-      const missing = recurring.filter(r => !existingRecIds.includes(r.id));
-      if (!missing.length) return prev;
-      const newTxs = missing.map(r => ({
-        id: genId(), type: r.type, amount: r.amount, category: r.category,
-        mainCategory: r.mainCategory, subCategory: r.subCategory || r.category,
-        date: `${ym}-${String(r.day).padStart(2, "0")}`,
-        memo: r.memo || "", isRecurring: true, recurringId: r.id
-      }));
-      const updated = [...prev, ...newTxs];
-      save(STORAGE_KEYS.transactions, updated).then((result) => {
-        if (result?.storage === "local" && result.error) {
-          setToast({ message: "고정비 자동 반영이 이 기기에 저장됐어요. 네트워크가 돌아오면 다시 저장해주세요." });
-        }
-      }).catch((error) => {
-        console.error("Recurring auto-apply save error:", error);
-        setTransactions(prev);
-        setToast({ message: "고정비 자동 반영 저장에 실패했어요. 네트워크를 확인해주세요." });
-      });
-      return updated;
-    });
-  }, [loaded, recurring]);
-
-  // ── Save helpers ──
-  const showSaveError = useCallback((label) => {
-    setToast({ message: `${label} 저장에 실패했어요. 네트워크를 확인해주세요.` });
-  }, []);
-  const showLocalBackupNotice = useCallback((label) => {
-    setToast({ message: `${label}이 서버 대신 이 기기에 저장됐어요. 네트워크가 돌아오면 다시 저장해주세요.` });
-  }, []);
-
-  const saveTx = useCallback((txs) => {
-    const rollback = transactions;
-    setTransactions(txs);
-    save(STORAGE_KEYS.transactions, txs).then((result) => {
-      if (result?.storage === "local" && result.error) showLocalBackupNotice("거래 내역");
-    }).catch((error) => {
-      console.error("Transaction save error:", error);
-      setTransactions(rollback);
-      showSaveError("거래 내역");
-    });
-  }, [transactions, showLocalBackupNotice, showSaveError]);
-  const saveRec = useCallback((recs) => {
-    const rollback = recurring;
-    setRecurring(recs);
-    save(STORAGE_KEYS.recurring, recs).then((result) => {
-      if (result?.storage === "local" && result.error) showLocalBackupNotice("고정비");
-    }).catch((error) => {
-      console.error("Recurring save error:", error);
-      setRecurring(rollback);
-      showSaveError("고정비");
-    });
-  }, [recurring, showLocalBackupNotice, showSaveError]);
-  const saveCats = useCallback((type, cats) => {
-    if (type === "expense") {
-      const rollback = expCats;
-      setExpCats(cats);
-      save(STORAGE_KEYS.expenseCategories, cats).then((result) => {
-        if (result?.storage === "local" && result.error) showLocalBackupNotice("카테고리");
-      }).catch((error) => {
-        console.error("Expense category save error:", error);
-        setExpCats(rollback);
-        showSaveError("카테고리");
-      });
-    }
-    else {
-      const rollback = incCats;
-      setIncCats(cats);
-      save(STORAGE_KEYS.incomeCategories, cats).then((result) => {
-        if (result?.storage === "local" && result.error) showLocalBackupNotice("카테고리");
-      }).catch((error) => {
-        console.error("Income category save error:", error);
-        setIncCats(rollback);
-        showSaveError("카테고리");
-      });
-    }
-  }, [expCats, incCats, showLocalBackupNotice, showSaveError]);
-  const saveColors = useCallback((cols) => {
-    const rollback = catColors;
-    setCatColors(cols);
-    save(STORAGE_KEYS.categoryColors, cols).then((result) => {
-      if (result?.storage === "local" && result.error) showLocalBackupNotice("카테고리 색상");
-    }).catch((error) => {
-      console.error("Category color save error:", error);
-      setCatColors(rollback);
-      showSaveError("카테고리 색상");
-    });
-  }, [catColors, showLocalBackupNotice, showSaveError]);
-  const saveBudgets = useCallback((buds) => {
-    const rollback = budgets;
-    setBudgets(buds);
-    save(STORAGE_KEYS.budgets, buds).then((result) => {
-      if (result?.storage === "local" && result.error) showLocalBackupNotice("예산");
-    }).catch((error) => {
-      console.error("Budget save error:", error);
-      setBudgets(rollback);
-      showSaveError("예산");
-    });
-  }, [budgets, showLocalBackupNotice, showSaveError]);
-
+  // Give every category a colour, including ones that only exist on old rows.
   useEffect(() => {
     if (!loaded) return;
-    const allCategories = [...new Set([...EXPENSE_MAIN_CATEGORIES, ...expCats, ...incCats, ...transactions.flatMap((tx) => [tx.mainCategory, tx.subCategory || tx.category]).filter(Boolean)])];
-    const nextColors = buildCategoryColorMap(allCategories, catColors);
-    if (JSON.stringify(nextColors) !== JSON.stringify(catColors)) {
-      saveColors(nextColors);
-    }
-  }, [loaded, expCats, incCats, transactions, catColors, saveColors]);
+    const named = transactions
+      .flatMap((tx) => [tx.mainCategory, tx.subCategory || tx.category])
+      .filter(Boolean);
+    const missing = [...new Set([...EXPENSE_MAIN_CATEGORIES, ...expCats, ...incCats, ...named])]
+      .filter((name) => !catColors[name]);
+    if (!missing.length) return;
+    const filled = buildCategoryColorMap(missing, catColors);
+    missing.forEach((name) => {
+      const kind = incCats.includes(name) ? "income" : "expense";
+      setCategoryColor(kind, name, filled[name]);
+    });
+  }, [loaded, expCats, incCats, transactions, catColors, setCategoryColor]);
 
   // ── Computed ──
   const monthTxs = useMemo(() =>
@@ -1022,7 +703,6 @@ export default function BudgetTracker() {
 
   const submitTx = async ({ keepOpen = false } = {}) => {
     const amt = parseInt(fAmount);
-    // [BUG FIX] amt <= 0 체크 추가 (음수/0 입력 방지)
     if (!amt || amt <= 0 || !fCat) return;
     const knownTxCategory = fType === "expense" ? inferKnownExpenseCategory(fCat, fMemo) : null;
     const categoryFields = fType === "expense"
@@ -1031,16 +711,11 @@ export default function BudgetTracker() {
         : { mainCategory: fMainCat, subCategory: fCat, category: fCat })
       : { mainCategory: "수입", subCategory: fCat, category: fCat };
 
-    const nextTxs = editTx
-      ? transactions.map(t => t.id === editTx.id ? { ...t, type: fType, amount: amt, ...categoryFields, date: fDate, memo: fMemo } : t)
-      : [...transactions, { id: genId(), type: fType, amount: amt, ...categoryFields, date: fDate, memo: fMemo, isRecurring: false }];
-
     setIsSubmittingTx(true);
-
     try {
-      setTransactions(nextTxs);
-      const result = await save(STORAGE_KEYS.transactions, nextTxs);
-      if (result?.storage === "local" && result.error) showLocalBackupNotice("거래 내역");
+      const draft = { type: fType, amount: amt, ...categoryFields, date: fDate, memo: fMemo };
+      if (editTx) await updateTransaction({ ...editTx, ...draft });
+      else await addTransaction(draft);
 
       if (editTx || !keepOpen) {
         setShowTxModal(false);
@@ -1048,32 +723,19 @@ export default function BudgetTracker() {
       }
 
       const preservedDate = fDate;
-      setFAmount("");
-      setFCat("");
-      setFDate(preservedDate);
-      setFMemo("");
-
-      window.setTimeout(() => {
-        amountInputRef.current?.focus();
-      }, 0);
-    } catch (error) {
-      console.error("Transaction submit error:", error);
-      setTransactions(transactions);
-      setToast({ message: "저장에 실패했어요. Supabase 설정과 네트워크를 확인해주세요." });
+      setFAmount(""); setFCat(""); setFDate(preservedDate); setFMemo("");
+      window.setTimeout(() => amountInputRef.current?.focus(), 0);
     } finally {
       setIsSubmittingTx(false);
     }
   };
 
-  // [NEW] 삭제 시 실행취소 토스트
-  const deleteTx = (id) => {
-    const tx = transactions.find(t => t.id === id);
-    if (!tx) return;
-    const newTxs = transactions.filter(t => t.id !== id);
-    saveTx(newTxs);
+  const deleteTx = async (id) => {
+    const removed = await deleteTransaction(id);
+    if (!removed) return;
     setToast({
       message: "내역이 삭제되었어요",
-      undo: () => saveTx([...newTxs, tx].sort((a, b) => b.date.localeCompare(a.date))),
+      undo: () => addTransaction(removed),
     });
   };
 
@@ -1092,9 +754,8 @@ export default function BudgetTracker() {
     setSyncCurrentMonthRecurring(true);
     setShowRecModal(true);
   };
-  const submitRec = () => {
+  const submitRec = async () => {
     const amt = parseInt(rAmount);
-    // [BUG FIX] amt <= 0 체크 추가
     if (!amt || amt <= 0 || !rCat) return;
     const knownRecCategory = rType === "expense" ? inferKnownExpenseCategory(rCat, rMemo) : null;
     const categoryFields = rType === "expense"
@@ -1102,60 +763,54 @@ export default function BudgetTracker() {
         ? { mainCategory: knownRecCategory.mainCategory, subCategory: knownRecCategory.subCategory, category: knownRecCategory.subCategory }
         : { mainCategory: rMainCat, subCategory: rCat, category: rCat })
       : { mainCategory: "수입", subCategory: rCat, category: rCat };
-    if (editRec) {
-      saveRec(recurring.map(r => r.id === editRec.id
-        ? { ...r, type: rType, amount: amt, ...categoryFields, day: parseInt(rDay), memo: rMemo }
-        : r));
-      // [NEW] 고정비 수정 시 이번 달 이미 생성된 거래도 함께 업데이트
-      if (syncCurrentMonthRecurring) {
-        const ym = getYM(today());
-        saveTx(transactions.map(t =>
-          getYM(t.date) === ym && (
-            t.recurringId === editRec.id ||
-            (!t.recurringId && t.memo === editRec.memo && Number(t.amount) === Number(editRec.amount) && t.date === `${ym}-${String(Number(editRec.day)).padStart(2, "0")}`)
-          )
-            ? { ...t, type: rType, amount: amt, ...categoryFields, memo: rMemo, date: `${ym}-${String(parseInt(rDay)).padStart(2, "0")}` }
-            : t
+
+    const day = parseInt(rDay);
+    await saveRecurring({ ...(editRec || {}), type: rType, amount: amt, ...categoryFields, day, memo: rMemo });
+
+    // Bring this month's already-generated rows in line with the edit.
+    if (editRec && syncCurrentMonthRecurring) {
+      const ym = getYM(today());
+      const scheduled = `${ym}-${String(day).padStart(2, "0")}`;
+      const affected = transactions.filter((t) =>
+        getYM(t.date) === ym && (
+          t.recurringId === editRec.id ||
+          (!t.recurringId && t.memo === editRec.memo && Number(t.amount) === Number(editRec.amount) &&
+            t.date === `${ym}-${String(Number(editRec.day)).padStart(2, "0")}`)
         ));
-      }
-    } else {
-      saveRec([...recurring, { id: genId(), type: rType, amount: amt, ...categoryFields, day: parseInt(rDay), memo: rMemo }]);
+      await Promise.all(affected.map((t) =>
+        updateTransaction({ ...t, type: rType, amount: amt, ...categoryFields, memo: rMemo, date: scheduled })));
     }
     setShowRecModal(false);
   };
-  const deleteRec = (id) => saveRec(recurring.filter(r => r.id !== id));
+  const deleteRec = (id) => deleteRecurring(id);
 
-  const addCategory = () => {
-    if (!newCatName.trim()) return;
+  const submitCategory = async () => {
+    const name = newCatName.trim();
+    if (!name) return;
     const cats = newCatType === "expense" ? expCats : incCats;
-    if (cats.includes(newCatName.trim())) return;
-    saveCats(newCatType, [...cats, newCatName.trim()]);
-    saveColors({ ...catColors, [newCatName.trim()]: newCatColor });
+    if (cats.includes(name)) {
+      setToast({ message: "이미 있는 카테고리예요." });
+      return;
+    }
+    await addCategory(newCatType, name, newCatColor);
     setNewCatName("");
   };
-  const deleteCategory = (type, name) => {
-    saveCats(type, (type === "expense" ? expCats : incCats).filter(c => c !== name));
-  };
+  const removeCategory = (type, name) => deleteCategory(type, name);
 
-  const setBudgetForCat = () => {
+  const setBudgetForCat = async () => {
     const amt = parseInt(budgetAmt);
-    // [BUG FIX] amt <= 0 체크 추가
     if (!amt || amt <= 0 || !budgetCat) {
       setToast({ message: "카테고리를 선택하고 금액을 입력해주세요." });
       return;
     }
-    saveBudgets({ ...budgets, [month]: { ...monthBudget, [budgetCat]: amt } });
+    await setBudget(month, budgetCat, amt);
     setBudgetAmt("");
     setToast({ message: "예산이 설정되었어요." });
   };
 
-  // [BUG FIX] 예산 삭제 로직 중복 제거 - 단일 함수로 통합
-  const deleteBudgetCat = (cat) => {
-    saveBudgets({ ...budgets, [month]: Object.fromEntries(Object.entries(monthBudget).filter(([k]) => k !== cat)) });
-  };
+  const deleteBudgetCat = (cat) => deleteBudget(month, cat);
 
-  // [NEW] 전월 예산 복사
-  const copyBudgetFromPrevMonth = () => {
+  const copyBudgetFromPrevMonth = async () => {
     const [y, m] = month.split("-").map(Number);
     const prev = new Date(y, m - 2, 1);
     const prevYM = `${prev.getFullYear()}-${String(prev.getMonth() + 1).padStart(2, "0")}`;
@@ -1164,14 +819,13 @@ export default function BudgetTracker() {
       setToast({ message: "전월 예산 데이터가 없어요" });
       return;
     }
-    saveBudgets({ ...budgets, [month]: { ...prevBudget } });
+    await setMonthBudgets(month, prevBudget);
     setToast({ message: "전월 예산을 복사했어요" });
   };
 
-  // [NEW] 거래 내역 전체 초기화
-  const resetAllData = () => {
+  const resetAllData = async () => {
     if (!window.confirm("모든 거래 내역을 초기화할까요?\n고정비와 예산 설정은 유지됩니다.")) return;
-    saveTx([]);
+    await clearTransactions();
     setToast({ message: "거래 내역이 초기화되었어요" });
   };
 
@@ -1218,7 +872,7 @@ export default function BudgetTracker() {
       setToast({ message: "이미 등록된 주문으로 보여요." });
       return;
     }
-    saveTx([...transactions, ...nextItems].sort((a, b) => b.date.localeCompare(a.date)));
+    addTransactions(nextItems);
     setShowImportModal(false);
     setToast({ message: `${nextItems.length}건을 가계부에 추가했어요.` });
   };
@@ -1230,7 +884,7 @@ export default function BudgetTracker() {
     setCsvFields(parsed.fields);
     setCsvMapping(guessCsvMapping(parsed.fields));
     setImportItems([]);
-    setToast({ message: parsed.rows.length ? `${parsed.rows.length} CSV rows loaded.` : "CSV rows were not found." });
+    setToast({ message: parsed.rows.length ? `CSV ${parsed.rows.length}행을 읽었어요.` : "CSV 행을 찾지 못했어요." });
   };
 
   const handleCsvFile = (event) => {
@@ -1246,7 +900,7 @@ export default function BudgetTracker() {
     const fallbackYear = Number(month.slice(0, 4)) || new Date().getFullYear();
     const preview = buildCsvPreview(csvRows, csvMapping, fallbackYear).map((item) => normalizeRecordCategory(item));
     setImportItems(preview);
-    setToast({ message: preview.length ? `${preview.length} CSV items are ready.` : "No valid CSV items were found." });
+    setToast({ message: preview.length ? `${preview.length}건을 미리보기로 만들었어요.` : "쓸 수 있는 CSV 항목이 없어요." });
   };
 
   const exportBackup = () => {
@@ -1275,17 +929,17 @@ export default function BudgetTracker() {
       try {
         const parsed = parseBackupPayload(String(reader.result || ""));
         setRestorePreview(parsed);
-        setToast({ message: `Backup preview: ${parsed.transactions.length} transactions, ${parsed.recurring.length} recurring items.` });
+        setToast({ message: `백업 미리보기: 거래 ${parsed.transactions.length}건, 고정비 ${parsed.recurring.length}건` });
       } catch (error) {
         console.error("Backup parse error:", error);
-        setToast({ message: "Backup JSON could not be read." });
+        setToast({ message: "백업 JSON을 읽지 못했어요." });
       }
     };
     reader.readAsText(file, "utf-8");
     event.target.value = "";
   };
 
-  const applyRestorePreview = () => {
+  const applyRestorePreview = async () => {
     if (!restorePreview) return;
     const merged = mergeBackupData({
       transactions,
@@ -1295,18 +949,8 @@ export default function BudgetTracker() {
       budgets,
       categoryColors: catColors,
     }, restorePreview);
-    saveTx(merged.transactions.map(normalizeRecordCategory));
-    saveRec(merged.recurring.map(normalizeRecordCategory));
-    saveCats("expense", merged.expenseCategories.length ? merged.expenseCategories : expCats);
-    saveCats("income", merged.incomeCategories.length ? merged.incomeCategories : incCats);
-    saveBudgets(normalizeBudgetMap(merged.budgets));
-    saveColors(buildCategoryColorMap([
-      ...EXPENSE_MAIN_CATEGORIES,
-      ...merged.expenseCategories,
-      ...merged.incomeCategories,
-    ], merged.categoryColors));
+    await restoreBackup(merged);
     setRestorePreview(null);
-    setToast({ message: "Backup restored and merged." });
   };
 
   const applyCalculator = () => {
@@ -1358,7 +1002,7 @@ export default function BudgetTracker() {
 
     const dayTxs = selectedDate ? monthTxs.filter(t => t.date === selectedDate) : [];
     const dayInc = dayTxs.filter(t => t.type === "income").reduce((s, t) => s + t.amount, 0);
-    const dayExp = dayTxs.filter(t => t.type === "expense").reduce((s, t) => s + t.amount, 0);
+    const dayExp = dayTxs.filter(isActualExpense).reduce((s, t) => s + t.amount, 0);
     const displayTxs = selectedDate ? dayTxs : monthTxs.slice(0, 5);
 
     // [NEW] 남은 일수 및 하루 권장 예산 계산
@@ -1379,7 +1023,14 @@ export default function BudgetTracker() {
     return (
       <>
         <div style={S.header}>
-          <span style={S.title}>가계부</span>
+          <span style={S.title}>
+            가계부
+            {pendingWrites > 0 && (
+              <span title="아직 서버에 못 보낸 변경" style={{ marginLeft: 8, fontSize: 12, fontWeight: 600, color: "var(--text-muted)", verticalAlign: "middle" }}>
+                ↻ {pendingWrites}
+              </span>
+            )}
+          </span>
           <MonthPicker value={month} onChange={(m) => { setMonth(m); setSelectedDate(null); }} />
         </div>
 
@@ -1646,7 +1297,9 @@ export default function BudgetTracker() {
           {catBudgets.length === 0
             ? <div style={S.empty}>예산을 설정해보세요</div>
             : catBudgets.map(([cat, amt]) => {
-              const spent = monthTxs.filter(t => t.type === "expense" && t.category === cat).reduce((s, t) => s + t.amount, 0);
+              const spent = monthTxs
+                .filter(t => t.type === "expense" && (t.subCategory || t.category) === cat)
+                .reduce((s, t) => s + t.amount, 0);
               return (
                 <div key={cat} style={{ marginBottom: 16 }}>
                   <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 2 }}>
@@ -1746,10 +1399,12 @@ export default function BudgetTracker() {
           <div style={{ display: "flex", gap: 8 }}>
             <button onClick={() => {
               if (window.confirm("기본 필수 카테고리를 복구/추가할까요?")) {
-                saveCats("expense", Array.from(new Set([...expCats, ...DEFAULT_EXPENSE_CATEGORIES])));
-                saveCats("income", Array.from(new Set([...incCats, ...DEFAULT_INCOME_CATEGORIES])));
-                saveColors({ ...catColors, ...CATEGORY_COLORS });
-                setToast({ message: "필수 카테고리가 추가/복구되었어요" });
+                Promise.all([
+                  ...DEFAULT_EXPENSE_CATEGORIES.filter((c) => !expCats.includes(c))
+                    .map((c) => addCategory("expense", c, CATEGORY_COLORS[c])),
+                  ...DEFAULT_INCOME_CATEGORIES.filter((c) => !incCats.includes(c))
+                    .map((c) => addCategory("income", c, CATEGORY_COLORS[c])),
+                ]).then(() => setToast({ message: "필수 카테고리가 추가/복구되었어요" }));
               }
             }} style={S.btnSm("var(--input-bg)", "var(--text-sub)")}>기본 복구</button>
             <button onClick={() => setShowCatModal(true)} style={S.btnSm()}>추가</button>
@@ -1761,7 +1416,7 @@ export default function BudgetTracker() {
             <div key={c} style={{ display: "flex", alignItems: "center", gap: 4 }}>
               <CatChip name={c} colors={catColors} />
               {!DEFAULT_EXPENSE_CATEGORIES.includes(c) && (
-                <button onClick={() => deleteCategory("expense", c)} style={{ ...S.btnGhost, padding: 2 }}>
+                <button onClick={() => removeCategory("expense", c)} style={{ ...S.btnGhost, padding: 2 }}>
                   <Icon d={Icons.x} size={12} />
                 </button>
               )}
@@ -1774,7 +1429,7 @@ export default function BudgetTracker() {
             <div key={c} style={{ display: "flex", alignItems: "center", gap: 4 }}>
               <CatChip name={c} colors={catColors} />
               {!DEFAULT_INCOME_CATEGORIES.includes(c) && (
-                <button onClick={() => deleteCategory("income", c)} style={{ ...S.btnGhost, padding: 2 }}>
+                <button onClick={() => removeCategory("income", c)} style={{ ...S.btnGhost, padding: 2 }}>
                   <Icon d={Icons.x} size={12} />
                 </button>
               )}
@@ -2127,7 +1782,7 @@ export default function BudgetTracker() {
             ))}
           </div>
         </Field>
-        <button onClick={addCategory} style={S.btn()}>추가</button>
+        <button onClick={submitCategory} style={S.btn()}>추가</button>
       </Modal>
 
       {/* ── Budget Modal ── */}

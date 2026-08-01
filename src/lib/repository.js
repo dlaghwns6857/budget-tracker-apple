@@ -1,0 +1,241 @@
+import { supabase, hasSupabaseConfig } from './supabaseClient.js'
+import {
+  budgetId,
+  budgetMapFromRows,
+  categoryId,
+  fromRecurringRow,
+  fromTransactionRow,
+  toRecurringRow,
+  toTransactionRow,
+} from './mappers.js'
+import { dequeue, enqueue, readCache, readOutbox, writeCache } from './localCache.js'
+
+// PostgREST caps a response at 1000 rows and says nothing about it. Reading a
+// single page and treating it as the whole table is what made rows past the
+// first thousand invisible — and invisible rows were then absent from the
+// backup export too. Every read pages until it sees a short page.
+const PAGE_SIZE = 1000
+
+const TABLES = {
+  transactions: 'transactions',
+  recurring: 'recurring_transactions',
+  categories: 'categories',
+  budgets: 'budgets',
+}
+
+export const CACHE_KEYS = {
+  transactions: 'transactions',
+  recurring: 'recurring',
+  expenseCategories: 'expense-cats',
+  incomeCategories: 'income-cats',
+  budgets: 'budgets',
+  categoryColors: 'cat-colors',
+}
+
+async function selectAll(table, { order, ascending = true } = {}) {
+  const rows = []
+  for (let page = 0; ; page += 1) {
+    let query = supabase.from(table).select('*')
+    if (order) query = query.order(order, { ascending })
+    // A stable tiebreaker keeps rows from shifting between pages when many
+    // share the same ordering value.
+    query = query.order('id', { ascending: true })
+    const { data, error } = await query.range(page * PAGE_SIZE, page * PAGE_SIZE + PAGE_SIZE - 1)
+    if (error) throw error
+    rows.push(...(data || []))
+    if (!data || data.length < PAGE_SIZE) return rows
+  }
+}
+
+/** Read everything the app needs in one pass. Falls back to the cache offline. */
+export async function fetchAll() {
+  if (!hasSupabaseConfig) return fromCache()
+
+  try {
+    const [txRows, recRows, catRows, budgetRows] = await Promise.all([
+      selectAll(TABLES.transactions, { order: 'date', ascending: false }),
+      selectAll(TABLES.recurring, { order: 'day' }),
+      selectAll(TABLES.categories, { order: 'name' }),
+      selectAll(TABLES.budgets, { order: 'month' }),
+    ])
+
+    const result = {
+      transactions: txRows.map(fromTransactionRow),
+      recurring: recRows.filter((row) => row.active !== false).map(fromRecurringRow),
+      expenseCategories: catRows.filter((r) => r.kind === 'expense').map((r) => r.name),
+      incomeCategories: catRows.filter((r) => r.kind === 'income').map((r) => r.name),
+      categoryColors: catRows.reduce(
+        (acc, row) => (row.color ? { ...acc, [row.name]: row.color } : acc),
+        {},
+      ),
+      budgets: budgetMapFromRows(budgetRows),
+      source: 'remote',
+    }
+
+    Object.entries(CACHE_KEYS).forEach(([field, key]) => writeCache(key, result[field]))
+    return result
+  } catch (error) {
+    console.warn('Remote read failed; showing the cached copy.', error)
+    return { ...fromCache(), error }
+  }
+}
+
+function fromCache() {
+  return {
+    transactions: readCache(CACHE_KEYS.transactions, []),
+    recurring: readCache(CACHE_KEYS.recurring, []),
+    expenseCategories: readCache(CACHE_KEYS.expenseCategories, []),
+    incomeCategories: readCache(CACHE_KEYS.incomeCategories, []),
+    budgets: readCache(CACHE_KEYS.budgets, {}),
+    categoryColors: readCache(CACHE_KEYS.categoryColors, {}),
+    source: 'local',
+  }
+}
+
+// Every mutation goes through here so the offline behaviour is identical
+// everywhere: try the server, and if it refuses, queue the single row rather
+// than rewriting the whole table.
+async function mutate({ table, id, kind, payload }) {
+  if (!hasSupabaseConfig) {
+    enqueue({ table, id, kind, payload })
+    return { ok: false, queued: true }
+  }
+
+  try {
+    const query = supabase.from(table)
+    const { error } =
+      kind === 'delete'
+        ? await query.delete().eq('id', id)
+        : await query.upsert(payload, { onConflict: 'id' })
+    if (error) throw error
+    dequeue({ table, id, kind })
+    return { ok: true }
+  } catch (error) {
+    console.warn(`Write to ${table} failed; queued for retry.`, error)
+    enqueue({ table, id, kind, payload })
+    return { ok: false, queued: true, error }
+  }
+}
+
+/** Retry queued writes. Safe to call repeatedly; entries clear as they land. */
+export async function flushOutbox() {
+  if (!hasSupabaseConfig) return { flushed: 0, remaining: readOutbox().length }
+  const entries = readOutbox()
+  let flushed = 0
+  for (const entry of entries) {
+    const result = await mutate(entry)
+    if (result.ok) flushed += 1
+  }
+  return { flushed, remaining: readOutbox().length }
+}
+
+export const transactions = {
+  save: (tx) =>
+    mutate({
+      table: TABLES.transactions,
+      id: String(tx.id),
+      kind: 'upsert',
+      payload: toTransactionRow(tx),
+    }),
+  remove: (id) =>
+    mutate({ table: TABLES.transactions, id: String(id), kind: 'delete', payload: null }),
+  async saveMany(list) {
+    const results = await Promise.all(list.map((tx) => this.save(tx)))
+    return {
+      ok: results.every((r) => r.ok),
+      queued: results.filter((r) => r.queued).length,
+    }
+  },
+  async removeMany(ids) {
+    const results = await Promise.all(ids.map((id) => this.remove(id)))
+    return { ok: results.every((r) => r.ok), queued: results.filter((r) => r.queued).length }
+  },
+}
+
+export const recurring = {
+  save: (item) =>
+    mutate({
+      table: TABLES.recurring,
+      id: String(item.id),
+      kind: 'upsert',
+      payload: toRecurringRow(item),
+    }),
+  remove: (id) =>
+    mutate({ table: TABLES.recurring, id: String(id), kind: 'delete', payload: null }),
+}
+
+export const categories = {
+  save: (kind, name, color = null) =>
+    mutate({
+      table: TABLES.categories,
+      id: categoryId(kind, name),
+      kind: 'upsert',
+      payload: { id: categoryId(kind, name), kind, name, color },
+    }),
+  remove: (kind, name) =>
+    mutate({
+      table: TABLES.categories,
+      id: categoryId(kind, name),
+      kind: 'delete',
+      payload: null,
+    }),
+  async saveMany(rows) {
+    const results = await Promise.all(
+      rows.map(({ kind, name, color }) => this.save(kind, name, color ?? null)),
+    )
+    return { ok: results.every((r) => r.ok), queued: results.filter((r) => r.queued).length }
+  },
+}
+
+export const budgets = {
+  set: (month, category, amount) =>
+    mutate({
+      table: TABLES.budgets,
+      id: budgetId(month, category),
+      kind: 'upsert',
+      payload: {
+        id: budgetId(month, category),
+        month,
+        category,
+        amount: Number(amount) || 0,
+      },
+    }),
+  remove: (month, category) =>
+    mutate({
+      table: TABLES.budgets,
+      id: budgetId(month, category),
+      kind: 'delete',
+      payload: null,
+    }),
+  async setMany(entries) {
+    const results = await Promise.all(
+      entries.map(({ month, category, amount }) => this.set(month, category, amount)),
+    )
+    return { ok: results.every((r) => r.ok), queued: results.filter((r) => r.queued).length }
+  },
+}
+
+/** Cache the current in-memory view so a cold start offline shows something. */
+export function cacheSnapshot(snapshot) {
+  Object.entries(CACHE_KEYS).forEach(([field, key]) => {
+    if (snapshot[field] !== undefined) writeCache(key, snapshot[field])
+  })
+}
+
+/**
+ * Subscribe to row changes from other devices. Returns an unsubscribe function.
+ * The handler is called with no arguments; the caller decides how to refresh.
+ */
+export function subscribeToChanges(onChange) {
+  if (!hasSupabaseConfig || !supabase) return () => {}
+
+  const channel = supabase.channel('budget-sync')
+  Object.values(TABLES).forEach((table) => {
+    channel.on('postgres_changes', { event: '*', schema: 'public', table }, onChange)
+  })
+  channel.subscribe()
+
+  return () => {
+    supabase.removeChannel(channel)
+  }
+}

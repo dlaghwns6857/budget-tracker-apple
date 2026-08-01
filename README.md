@@ -47,18 +47,21 @@ React, Vite, Supabase로 만든 개인용 모바일 가계부입니다.
 - 검색, 카테고리, 반복 여부, 날짜, 금액 범위 필터
 - 월 전체 또는 필터 결과 CSV 내보내기
 - 라이트/다크 모드
-- Supabase 저장 실패 시 localStorage 백업 저장
+- 아이폰 홈 화면에 설치 가능한 PWA (오프라인 실행, 앱 아이콘)
+- 오프라인/네트워크 실패 시 변경분을 큐에 담아 두고 연결되면 자동 재전송
+- 여러 기기 간 실시간 동기화 (Supabase Realtime)
+- JSON 백업 / 병합 복원
 
 <p align="right">(<a href="#readme-top">맨 위로</a>)</p>
 
 ## 기술 스택
 
 - React 18
-- Vite 5
-- Supabase JS
-- Supabase PostgreSQL
+- Vite 5 + vite-plugin-pwa
+- Supabase JS (PostgreSQL, Realtime, Auth)
 - Vercel
 - GitHub Actions
+- Vitest + Testing Library, ESLint 9
 
 <p align="right">(<a href="#readme-top">맨 위로</a>)</p>
 
@@ -155,26 +158,35 @@ VITE_SUPABASE_ANON_KEY
 
 ## 데이터 구조
 
-현재 앱은 Supabase의 정규 테이블을 우선 사용하고, 기존 `budget_store` key-value 데이터는 1회 마이그레이션 source 및 fallback 저장소로 남깁니다.
-
 ```text
 transactions
 recurring_transactions
 categories
 budgets
 app_metadata
-
-legacy fallback:
-budget_store
-├─ transactions
-├─ recurring
-├─ expense-cats
-├─ income-cats
-├─ budgets
-└─ cat-colors
 ```
 
-첫 실행 시 기존 `budget_store`의 JSON 데이터를 새 테이블로 복사합니다. 새 테이블이 아직 없거나 원격 저장에 실패하면 `budget_store`와 localStorage를 fallback 저장소로 사용합니다. 원격 저장이 성공해도 최신 데이터를 localStorage에 함께 백업합니다.
+쓰기는 **행 단위**입니다. 거래 한 건을 추가하면 한 행만 전송됩니다. 예전에는 변경이 있을 때마다 테이블 전체를 다시 보냈는데, 그러면 두 기기에서 같은 날을 편집할 때 서로가 방금 쓴 행을 지웠습니다.
+
+읽기는 PostgREST의 1000행 응답 제한을 넘어 끝까지 페이지를 넘깁니다. 예전에는 첫 1000행만 읽고 그걸 전체로 취급해서, 그 이후 행이 앱에서도 백업에서도 보이지 않았습니다.
+
+localStorage는 **캐시와 미전송 큐**로만 씁니다. 서버가 마지막으로 알려준 내용의 사본과, 아직 보내지 못한 쓰기를 담아둘 뿐이며, 캐시를 근거로 서버에 되쓰지 않습니다.
+
+`budget_store`는 정규 테이블 이전의 key-value 저장소입니다. 코드는 더 이상 읽지도 쓰지도 않지만, 마지막 사본이라 테이블은 남겨두었습니다. 삭제 절차는 `supabase/pending/02_drop_legacy_budget_store.sql`에 있습니다.
+
+## 보안 상태
+
+> **이 앱의 데이터베이스는 아직 잠겨 있지 않습니다.**
+>
+> 현재 RLS 정책은 anon 역할에 전체 read/write/delete를 허용합니다. anon 키는 배포된 번들에 들어 있으므로, 배포 URL을 아는 사람은 누구나 가계부 전체를 조회·수정·삭제할 수 있습니다.
+>
+> 잠금에 필요한 SQL과 로그인 화면은 이미 이 저장소에 있지만, 적용은 수동입니다. 순서와 롤백 방법은 [`supabase/pending/README.md`](supabase/pending/README.md)를 보세요. 이 Supabase 프로젝트를 다른 앱들이 함께 쓰고 있어서 anon 키 rotate에 부작용이 있다는 점도 거기에 적혀 있습니다.
+
+## 아이폰에 설치하기
+
+Safari로 배포 URL을 열고 공유 → **홈 화면에 추가**를 누르면 됩니다. 앱 아이콘이 붙고 주소창 없이 전체화면으로 뜨며, 네트워크가 없어도 마지막으로 본 내역이 보입니다.
+
+App Store 심사나 Apple 개발자 계정($99/년)은 필요 없습니다. 홈 위젯이나 Face ID 잠금이 필요해지면 그때 Capacitor로 감싸면 되고, 그건 Mac이 있어야 합니다.
 
 <p align="right">(<a href="#readme-top">맨 위로</a>)</p>
 
@@ -186,6 +198,8 @@ budget_store
 
 - PR 또는 `main` push 시 실행
 - 클라이언트 환경변수 검사
+- ESLint
+- Vitest
 - Vite 빌드 검증
 
 ### Supabase Migration Sync
@@ -193,7 +207,8 @@ budget_store
 `.github/workflows/deploy.yml`
 
 - `main` push 또는 수동 실행 시 동작
-- Supabase CLI로 migration 반영
+- Supabase CLI로 `supabase/migrations/`의 migration 반영
+- `supabase/pending/`은 **읽지 않습니다** — 사람이 순서를 지켜야 하는 변경이라 일부러 분리해 두었습니다
 
 ### 배포
 
@@ -208,10 +223,15 @@ budget_store
 - [x] iOS 날짜 입력 크기 조정
 - [x] Supabase 저장 실패 시 로컬 백업 fallback
 - [x] 필터 결과 CSV 내보내기
-- [ ] 카드사 CSV 가져오기
-- [ ] 자동 카테고리 분류 규칙
-- [ ] 백업/복원 JSON
-- [ ] 데이터 테이블 정규화
+- [x] 카드사 CSV 가져오기
+- [x] 자동 카테고리 분류 규칙
+- [x] 백업/복원 JSON
+- [x] 데이터 테이블 정규화
+- [x] 행 단위 저장으로 기기 간 덮어쓰기 방지
+- [x] PWA (홈 화면 설치, 오프라인)
+- [x] Realtime 동기화
+- [ ] RLS 잠금 적용 (`supabase/pending/` 참고)
+- [ ] 컴포넌트 단위 테스트 확대
 
 <p align="right">(<a href="#readme-top">맨 위로</a>)</p>
 

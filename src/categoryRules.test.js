@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { describe, it } from "node:test";
 import { inferKnownExpenseCategory } from "./categoryRules.js";
 
 describe("inferKnownExpenseCategory", () => {
@@ -14,7 +13,7 @@ describe("inferKnownExpenseCategory", () => {
   ].forEach(([memo, mainCategory, subCategory]) => {
     it(memo, () => {
       assert.deepEqual(
-        (({ keywords, ...rule }) => rule)(inferKnownExpenseCategory("", memo)),
+        (({ keywords: _keywords, ...rule }) => rule)(inferKnownExpenseCategory("", memo)),
         { mainCategory, subCategory },
       );
     });
