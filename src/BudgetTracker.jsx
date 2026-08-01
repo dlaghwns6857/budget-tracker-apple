@@ -1051,6 +1051,7 @@ export default function BudgetTracker() {
       incomeCategories: incCats,
       budgets,
       categoryColors: catColors,
+      settings,
     });
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json;charset=utf-8" });
     const url = URL.createObjectURL(blob);
@@ -1088,6 +1089,7 @@ export default function BudgetTracker() {
       incomeCategories: incCats,
       budgets,
       categoryColors: catColors,
+      settings,
     }, restorePreview);
     await restoreBackup(merged);
     setRestorePreview(null);

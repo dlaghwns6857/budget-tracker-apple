@@ -508,6 +508,11 @@ export function useBudgetData({ onNotice } = {}) {
       setExpCats(merged.expenseCategories || DEFAULT_EXPENSE_CATEGORIES)
       setIncCats(merged.incomeCategories || DEFAULT_INCOME_CATEGORIES)
 
+      if (merged.settings && Object.keys(merged.settings).length) {
+        setSettings((prev) => ({ ...prev, ...merged.settings }))
+        await repo.saveSettings({ ...settings, ...merged.settings })
+      }
+
       const results = await Promise.all([
         repo.transactions.saveMany(txs),
         ...recs.map((r) => repo.recurring.save(r)),
@@ -534,7 +539,7 @@ export function useBudgetData({ onNotice } = {}) {
       announce(failed ? '복원했지만 일부는 아직 서버에 못 보냈어요.' : '백업을 복원했어요.')
       return failed === 0
     },
-    [announce, refreshPending],
+    [announce, refreshPending, settings],
   )
 
   // Keep a cache for cold starts without a network.
