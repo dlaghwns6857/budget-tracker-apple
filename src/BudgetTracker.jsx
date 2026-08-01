@@ -7,6 +7,7 @@ import { evaluateAmountExpression } from "./lib/calculator.js";
 import { countValid, parseQuickEntry } from "./lib/quickEntry.js";
 import { categoryEntries, effectiveTotal, totalOf } from "./lib/budget.js";
 import CategoryManager from "./components/CategoryManager.jsx";
+import { subCategoriesFor, toggleHidden, visible } from "./lib/categoryVisibility.js";
 import { S, GUTTER, rampColor, won } from "./lib/theme.js";
 import {
   CATEGORY_COLORS,
@@ -616,6 +617,7 @@ export default function BudgetTracker() {
   const [newCatName, setNewCatName] = useState("");
   const [newCatType, setNewCatType] = useState("expense");
   const [newCatColor, setNewCatColor] = useState("#6C9CFF");
+  const [newCatParent, setNewCatParent] = useState(DEFAULT_EXPENSE_MAIN);
   // Budget form
   const [budgetMainCat, setBudgetMainCat] = useState(DEFAULT_EXPENSE_MAIN);
   const [budgetCat, setBudgetCat] = useState("");
@@ -920,7 +922,13 @@ export default function BudgetTracker() {
       return;
     }
     await addCategory(newCatType, name, newCatColor);
+    if (newCatType === "expense") {
+      await updateSettings({
+        customCategoryParents: { ...(settings.customCategoryParents || {}), [name]: newCatParent },
+      });
+    }
     setNewCatName("");
+    setToast({ message: `'${name}' 카테고리를 추가했어요` });
   };
   const removeCategory = (type, name) => deleteCategory(type, name);
 
@@ -1562,7 +1570,16 @@ export default function BudgetTracker() {
           expCats={expCats}
           incCats={incCats}
           colors={catColors}
+          settings={settings}
           onDelete={removeCategory}
+          onToggleHidden={(name) =>
+            updateSettings({ hiddenCategories: toggleHidden(name, settings.hiddenCategories || []) })
+          }
+          onReparent={(name, main) =>
+            updateSettings({
+              customCategoryParents: { ...(settings.customCategoryParents || {}), [name]: main },
+            })
+          }
         />
       </div>
       <div style={S.card}>
@@ -1616,11 +1633,19 @@ export default function BudgetTracker() {
   );
 
   const customExpenseCats = expCats.filter(c => !DEFAULT_EXPENSE_CATEGORIES.includes(c));
-  const getSelectableExpenseCats = (main) => main === "일회성·예비비"
-    ? [...getExpenseSubCategories(main), ...customExpenseCats]
-    : getExpenseSubCategories(main);
-  const cats = fType === "expense" ? getSelectableExpenseCats(fMainCat) : incCats;
-  const rCats = rType === "expense" ? getSelectableExpenseCats(rMainCat) : incCats;
+  const getSelectableExpenseCats = (main) => {
+    const subs = subCategoriesFor(main, { customCategories: customExpenseCats, settings });
+    // Anything still unfiled remains reachable under the catch-all rather than
+    // becoming impossible to pick.
+    if (main !== "일회성·예비비") return subs;
+    const unfiled = customExpenseCats.filter(
+      (c) => !settings.customCategoryParents?.[c] && !subs.includes(c),
+    );
+    return visible([...subs, ...unfiled], settings.hiddenCategories || []);
+  };
+  const visibleIncCats = visible(incCats, settings.hiddenCategories || []);
+  const cats = fType === "expense" ? getSelectableExpenseCats(fMainCat) : visibleIncCats;
+  const rCats = rType === "expense" ? getSelectableExpenseCats(rMainCat) : visibleIncCats;
   const budgetCats = getSelectableExpenseCats(budgetMainCat);
 
   return (
@@ -1743,7 +1768,7 @@ export default function BudgetTracker() {
                 </div>
                 {item.type === "income" ? (
                   <select style={S.select} value={item.subCategory} onChange={e => updateImportItem(item.id, { mainCategory: "수입", subCategory: e.target.value, category: e.target.value })}>
-                    {incCats.map(c => <option key={c} value={c} style={{ color: "#000" }}>{c}</option>)}
+                    {visibleIncCats.map(c => <option key={c} value={c} style={{ color: "#000" }}>{c}</option>)}
                   </select>
                 ) : (
                   <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
@@ -2009,6 +2034,13 @@ export default function BudgetTracker() {
         <Field label="카테고리 이름">
           <input style={S.input} placeholder="새 카테고리" value={newCatName} onChange={e => setNewCatName(e.target.value)} />
         </Field>
+        {newCatType === "expense" && (
+          <Field label="어느 대분류에 넣을까요">
+            <select style={S.select} value={newCatParent} onChange={e => setNewCatParent(e.target.value)}>
+              {EXPENSE_MAIN_CATEGORIES.map(c => <option key={c} value={c} style={{ color: "#000" }}>{c}</option>)}
+            </select>
+          </Field>
+        )}
         <Field label="색상">
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
             {["#FF6B6B", "#4ECDC4", "#45B7D1", "#F7DC6F", "#BB8FCE", "#E59866", "#82E0AA", "#F1948A", "#6C9CFF", "#B47AFF"].map(c => (

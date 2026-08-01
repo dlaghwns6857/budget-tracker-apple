@@ -24,7 +24,14 @@ const TABLES = {
 }
 
 const SETTINGS_KEY = 'app_settings'
-export const DEFAULT_SETTINGS = { carryOverBudget: false }
+export const DEFAULT_SETTINGS = {
+  carryOverBudget: false,
+  // Default categories the user does not want offered. They are never deleted:
+  // old transactions still reference them and must keep displaying normally.
+  hiddenCategories: [],
+  // Which main category a self-added expense category belongs under.
+  customCategoryParents: {},
+}
 
 export const CACHE_KEYS = {
   transactions: 'transactions',

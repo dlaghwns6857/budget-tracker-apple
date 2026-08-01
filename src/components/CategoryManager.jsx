@@ -7,6 +7,7 @@ import {
   EXPENSE_MAIN_CATEGORIES,
   getCategoryColor,
 } from '../lib/categories.js'
+import { isHidden, parentOf, unassignedCustom } from '../lib/categoryVisibility.js'
 
 // Sixty-five categories laid out flat had no structure to scan and no way to
 // tell the five you can act on from the sixty you cannot. Collapsed by main
@@ -32,6 +33,23 @@ function Chevron({ open }) {
   )
 }
 
+function EyeOff() {
+  return (
+    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M17.94 17.94A10.07 10.07 0 0112 20c-7 0-11-8-11-8a18.45 18.45 0 015.06-5.94M9.9 4.24A9.12 9.12 0 0112 4c7 0 11 8 11 8a18.5 18.5 0 01-2.16 3.19m-6.72-1.07a3 3 0 11-4.24-4.24M1 1l22 22" />
+    </svg>
+  )
+}
+
+function Eye() {
+  return (
+    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
+      <circle cx="12" cy="12" r="3" />
+    </svg>
+  )
+}
+
 function Dot({ color, size = 9 }) {
   return (
     <span style={{
@@ -41,8 +59,11 @@ function Dot({ color, size = 9 }) {
   )
 }
 
-function Group({ name, items, colors, open, onToggle, onDelete }) {
+function Group({ name, items, colors, open, onToggle, onDelete, onToggleHidden, onReparent, mains }) {
   if (!items.length) return null
+  const shownCount = items.filter((item) => !item.hidden).length
+  const hiddenCount = items.length - shownCount
+
   return (
     <div style={{ borderBottom: '1px solid var(--border-soft)' }}>
       <button
@@ -55,7 +76,9 @@ function Group({ name, items, colors, open, onToggle, onDelete }) {
       >
         <Dot color={getCategoryColor(name, colors)} />
         <span style={{ flex: 1, fontSize: 14, fontWeight: 600 }}>{name}</span>
-        <span style={{ fontSize: 13, color: 'var(--text-muted)' }}>{items.length}</span>
+        <span style={{ fontSize: 13, color: 'var(--text-muted)' }}>
+          {shownCount}{hiddenCount > 0 && ` · ${hiddenCount} 숨김`}
+        </span>
         <span style={{ color: 'var(--text-muted)', display: 'flex' }}><Chevron open={open} /></span>
       </button>
 
@@ -67,13 +90,46 @@ function Group({ name, items, colors, open, onToggle, onDelete }) {
               style={{
                 display: 'flex', alignItems: 'center', gap: 9,
                 padding: '9px 2px 9px 19px',
+                opacity: item.hidden ? 0.45 : 1,
               }}
             >
               <Dot color={getCategoryColor(item.name, colors)} size={7} />
-              <span style={{ flex: 1, fontSize: 14, color: 'var(--text-sub)' }}>{item.name}</span>
-              {/* Only the removable ones carry a marker. Labelling the sixty
-                  defaults "기본" put a word on every row to say the unremarkable
-                  thing, which is the noise this screen was trying to lose. */}
+              <span style={{
+                flex: 1, minWidth: 0, fontSize: 14, color: 'var(--text-sub)',
+                textDecoration: item.hidden ? 'line-through' : 'none',
+                overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+              }}>
+                {item.name}
+              </span>
+
+              {/* Custom categories can be filed under a main category; without
+                  this they would sit in 직접 추가 for ever. */}
+              {item.removable && onReparent && (
+                <select
+                  value={item.parent || ''}
+                  onChange={(e) => onReparent(item.name, e.target.value)}
+                  style={{
+                    fontSize: 12, padding: '4px 8px', borderRadius: 999,
+                    border: '1px solid var(--border-soft)', background: 'var(--bg-surface)',
+                    color: 'var(--text-sub)', maxWidth: 104, flexShrink: 0, cursor: 'pointer',
+                  }}
+                >
+                  <option value="" style={{ color: '#000' }}>분류 없음</option>
+                  {mains.map((main) => (
+                    <option key={main} value={main} style={{ color: '#000' }}>{main}</option>
+                  ))}
+                </select>
+              )}
+
+              <button
+                onClick={() => onToggleHidden(item.name)}
+                style={{ ...S.btnGhost, padding: 4 }}
+                aria-label={item.hidden ? `${item.name} 보이기` : `${item.name} 숨기기`}
+                title={item.hidden ? '다시 보이기' : '입력할 때 안 보이게 숨기기'}
+              >
+                {item.hidden ? <EyeOff /> : <Eye />}
+              </button>
+
               {item.removable && (
                 <button
                   onClick={() => onDelete(item.kind, item.name)}
@@ -93,32 +149,61 @@ function Group({ name, items, colors, open, onToggle, onDelete }) {
   )
 }
 
-export default function CategoryManager({ expCats, incCats, colors, onDelete }) {
+export default function CategoryManager({
+  expCats, incCats, colors, settings, onDelete, onToggleHidden, onReparent,
+}) {
   // One open at a time keeps the list short enough to stay oriented in.
   const [openGroup, setOpenGroup] = useState(null)
   const toggle = (name) => setOpenGroup((prev) => (prev === name ? null : name))
 
+  const hidden = settings?.hiddenCategories || []
+  const parents = settings?.customCategoryParents || {}
+  const customNames = expCats.filter((c) => !DEFAULT_EXPENSE_CATEGORIES.includes(c))
+
+  const decorate = (name, kind, removable) => ({
+    name,
+    kind,
+    removable,
+    hidden: isHidden(name, hidden),
+    parent: parentOf(name, parents),
+  })
+
+  // Hidden rows sink to the bottom of their group so the ones in use stay first.
+  const byHidden = (a, b) => Number(a.hidden) - Number(b.hidden)
+
   const expenseGroups = EXPENSE_MAIN_CATEGORIES.map((main) => ({
     name: main,
-    items: EXPENSE_CATEGORY_TREE[main]
-      .filter((sub) => expCats.includes(sub))
-      .map((sub) => ({ name: sub, kind: 'expense', removable: false })),
+    items: [
+      ...EXPENSE_CATEGORY_TREE[main]
+        .filter((sub) => expCats.includes(sub))
+        .map((sub) => decorate(sub, 'expense', false)),
+      ...customNames
+        .filter((c) => parentOf(c, parents) === main)
+        .map((c) => decorate(c, 'expense', true)),
+    ].sort(byHidden),
   }))
 
-  const customExpense = expCats
-    .filter((c) => !DEFAULT_EXPENSE_CATEGORIES.includes(c))
-    .map((c) => ({ name: c, kind: 'expense', removable: true }))
+  const orphans = unassignedCustom(customNames, parents)
+    .map((c) => decorate(c, 'expense', true))
+    .sort(byHidden)
 
-  const incomeItems = incCats.map((c) => ({
-    name: c,
-    kind: 'income',
-    removable: !DEFAULT_INCOME_CATEGORIES.includes(c),
-  }))
+  const incomeItems = incCats
+    .map((c) => decorate(c, 'income', !DEFAULT_INCOME_CATEGORIES.includes(c)))
+    .sort(byHidden)
 
-  const expenseCount = expenseGroups.reduce((sum, g) => sum + g.items.length, 0) + customExpense.length
+  const expenseCount = expenseGroups.reduce((sum, g) => sum + g.items.length, 0) + orphans.length
+  const hiddenCount = [...expenseGroups.flatMap((g) => g.items), ...orphans, ...incomeItems]
+    .filter((item) => item.hidden).length
+
+  const shared = { colors, onDelete, onToggleHidden, onReparent, mains: EXPENSE_MAIN_CATEGORIES }
 
   return (
     <div>
+      <div style={{ fontSize: 12, color: 'var(--text-muted)', lineHeight: 1.5, marginBottom: 10 }}>
+        숨긴 카테고리는 입력할 때 안 나오지만, 이미 기록된 내역은 그대로 남아요.
+        {hiddenCount > 0 && ` 지금 ${hiddenCount}개 숨김.`}
+      </div>
+
       <div style={{
         display: 'flex', justifyContent: 'space-between', alignItems: 'baseline',
         marginTop: 4, marginBottom: 2,
@@ -131,19 +216,17 @@ export default function CategoryManager({ expCats, incCats, colors, onDelete }) 
           key={group.name}
           name={group.name}
           items={group.items}
-          colors={colors}
           open={openGroup === group.name}
           onToggle={() => toggle(group.name)}
-          onDelete={onDelete}
+          {...shared}
         />
       ))}
       <Group
         name={CUSTOM_GROUP}
-        items={customExpense}
-        colors={colors}
+        items={orphans}
         open={openGroup === CUSTOM_GROUP}
         onToggle={() => toggle(CUSTOM_GROUP)}
-        onDelete={onDelete}
+        {...shared}
       />
 
       <div style={{
@@ -156,10 +239,10 @@ export default function CategoryManager({ expCats, incCats, colors, onDelete }) 
       <Group
         name={INCOME_GROUP}
         items={incomeItems}
-        colors={colors}
         open={openGroup === INCOME_GROUP}
         onToggle={() => toggle(INCOME_GROUP)}
-        onDelete={onDelete}
+        {...shared}
+        onReparent={null}
       />
     </div>
   )
