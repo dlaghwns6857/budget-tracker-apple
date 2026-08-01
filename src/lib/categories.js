@@ -1,4 +1,5 @@
 import { inferKnownExpenseCategory } from '../categoryRules.js'
+import { TOTAL_KEY as BUDGET_TOTAL_KEY } from './budget.js'
 
 export const EXPENSE_CATEGORY_TREE = {
   '주거·공과금': ['월세·대출이자', '관리비', '전기·가스·수도', '생활설비'],
@@ -187,6 +188,12 @@ export const normalizeBudgetMap = (buds = {}) =>
     Object.entries(buds || {}).map(([ym, monthBudget]) => {
       const next = {}
       Object.entries(monthBudget || {}).forEach(([cat, amount]) => {
+        // The monthly total is a reserved row, not a category; running it
+        // through the classifier would fold it into 기타 예외지출.
+        if (cat === BUDGET_TOTAL_KEY) {
+          next[cat] = amount
+          return
+        }
         const { subCategory } = inferExpenseCategory(cat)
         next[subCategory] = (next[subCategory] || 0) + amount
       })

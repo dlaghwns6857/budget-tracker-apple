@@ -5,6 +5,7 @@ import { buildCsvPreview, guessCsvMapping, parseDelimitedText } from "./csvImpor
 import { useBudgetData } from "./hooks/useBudgetData.js";
 import { evaluateAmountExpression } from "./lib/calculator.js";
 import { countValid, parseQuickEntry } from "./lib/quickEntry.js";
+import { categoryEntries, effectiveTotal, totalOf } from "./lib/budget.js";
 import { S, GUTTER, rampColor, won } from "./lib/theme.js";
 import {
   CATEGORY_COLORS,
@@ -555,7 +556,8 @@ export default function BudgetTracker() {
     loaded, transactions, recurring, expCats, incCats, budgets, catColors, pendingWrites,
     addTransaction, updateTransaction, deleteTransaction, addTransactions, clearTransactions,
     saveRecurring, deleteRecurring, addCategory, deleteCategory, setCategoryColor,
-    setBudget, deleteBudget, setMonthBudgets, restoreBackup,
+    setBudget, setTotalBudget, deleteBudget, setMonthBudgets, restoreBackup,
+    settings, updateSettings,
   } = useBudgetData({ onNotice: showNotice });
   const [showTxModal, setShowTxModal] = useState(false);
   const [showRecModal, setShowRecModal] = useState(false);
@@ -617,6 +619,7 @@ export default function BudgetTracker() {
   const [budgetMainCat, setBudgetMainCat] = useState(DEFAULT_EXPENSE_MAIN);
   const [budgetCat, setBudgetCat] = useState("");
   const [budgetAmt, setBudgetAmt] = useState("");
+  const [totalBudgetAmt, setTotalBudgetAmt] = useState("");
   // Calendar
   const [selectedDate, setSelectedDate] = useState(null);
   const [isSubmittingTx, setIsSubmittingTx] = useState(false);
@@ -735,8 +738,12 @@ export default function BudgetTracker() {
   }, [monthTxs, catColors]);
 
   const monthBudget = budgets[month] || {};
-  const actualBudgetEntries = Object.entries(monthBudget).filter(([cat]) => findMainBySubCategory(cat) !== "자산이동·충전");
-  const totalBudget = actualBudgetEntries.reduce((s, [, v]) => s + v, 0);
+  const actualBudgetEntries = categoryEntries(monthBudget)
+    .filter(([cat]) => findMainBySubCategory(cat) !== "자산이동·충전");
+  const explicitTotal = totalOf(monthBudget);
+  const totalBudget = effectiveTotal(monthBudget, {
+    excludeCategory: (cat) => findMainBySubCategory(cat) === "자산이동·충전",
+  });
   const upcomingRecurringExpenses = useMemo(() => {
     const now = today();
     const baseDate = parseLocalDate(now);
@@ -957,6 +964,11 @@ export default function BudgetTracker() {
     setDateTo("");
     setMinAmt("");
     setMaxAmt("");
+  };
+
+  const openBudgetModal = () => {
+    setTotalBudgetAmt(explicitTotal ? String(explicitTotal) : "");
+    setShowBudgetModal(true);
   };
 
   const openImportOrders = () => {
@@ -1193,7 +1205,7 @@ export default function BudgetTracker() {
           <div style={S.card}>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
               <span style={S.cardTitle}>이달 예산</span>
-              <button onClick={() => setShowBudgetModal(true)} style={S.btnSm()}>설정</button>
+              <button onClick={openBudgetModal} style={S.btnSm()}>설정</button>
             </div>
             <BudgetBar spent={summary.expense} budget={totalBudget} pending={summary.pending} />
             {remainingDays > 0 && freeBudget > 0 && (
@@ -1427,7 +1439,7 @@ export default function BudgetTracker() {
         <div style={S.card}>
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
             <span style={S.cardTitle}>카테고리별 예산 현황</span>
-            <button onClick={() => setShowBudgetModal(true)} style={S.btnSm()}>설정</button>
+            <button onClick={openBudgetModal} style={S.btnSm()}>설정</button>
           </div>
           {catBudgets.length === 0
             ? <div style={S.empty}>예산을 설정해보세요</div>
@@ -1575,11 +1587,11 @@ export default function BudgetTracker() {
       <div style={S.card}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
           <span style={S.cardTitle}>예산 설정 ({month})</span>
-          <button onClick={() => setShowBudgetModal(true)} style={S.btnSm()}>설정</button>
+          <button onClick={openBudgetModal} style={S.btnSm()}>설정</button>
         </div>
-        {Object.keys(monthBudget).length === 0
+        {categoryEntries(monthBudget).length === 0 && !explicitTotal
           ? <div style={S.empty}>설정된 예산이 없어요</div>
-          : Object.entries(monthBudget).map(([cat, amt]) => (
+          : categoryEntries(monthBudget).map(([cat, amt]) => (
             <div key={cat} style={{ display: "flex", justifyContent: "space-between", padding: "8px 0", borderBottom: "1px solid var(--border-soft)" }}>
               <CatChip name={cat} colors={catColors} />
               <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
@@ -2029,6 +2041,48 @@ export default function BudgetTracker() {
 
       {/* ── Budget Modal ── */}
       <Modal open={showBudgetModal} onClose={() => setShowBudgetModal(false)} title={`예산 설정 (${month})`}>
+        {/* One number is enough to start. Category limits stay optional and
+            only override the total once they exist. */}
+        <div style={{ background: "var(--bg-tile)", borderRadius: "var(--radius-tile)", padding: 16, marginBottom: 18 }}>
+          <Field label="이번 달 총 예산">
+            <div style={{ display: "flex", gap: 8 }}>
+              <AmountInput
+                style={{ ...S.input, background: "var(--bg-surface)" }}
+                value={totalBudgetAmt}
+                onChange={setTotalBudgetAmt}
+              />
+              <button
+                onClick={async () => {
+                  await setTotalBudget(month, parseInt(totalBudgetAmt) || 0);
+                  setToast({ message: parseInt(totalBudgetAmt) > 0 ? "총 예산을 설정했어요." : "총 예산을 지웠어요." });
+                }}
+                style={{ ...S.btn(), width: "auto", padding: "0 20px", flexShrink: 0 }}
+              >
+                저장
+              </button>
+            </div>
+          </Field>
+          {explicitTotal > 0 && (
+            <div style={{ fontSize: 12, color: "var(--text-muted)", marginTop: -6, marginBottom: 12 }}>
+              지금 총 예산 {won(explicitTotal)} · 아래 카테고리 예산은 참고용으로만 표시돼요
+            </div>
+          )}
+          <label style={{ display: "flex", alignItems: "center", gap: 10, cursor: "pointer" }}>
+            <input
+              type="checkbox"
+              checked={Boolean(settings.carryOverBudget)}
+              onChange={(e) => updateSettings({ carryOverBudget: e.target.checked })}
+            />
+            <span style={{ fontSize: 14, color: "var(--text)" }}>
+              매달 같은 예산 이어서 쓰기
+              <div style={{ fontSize: 12, color: "var(--text-muted)", marginTop: 2 }}>
+                예산이 비어 있는 새 달에만 지난 예산을 복사해요
+              </div>
+            </span>
+          </label>
+        </div>
+
+        <div style={{ ...S.cardTitle, fontSize: 14 }}>카테고리별 예산 (선택)</div>
         <Field label="대분류">
           <select style={S.select} value={budgetMainCat} onChange={e => { setBudgetMainCat(e.target.value); setBudgetCat(""); }}>
             {EXPENSE_MAIN_CATEGORIES.filter(main => main !== "자산이동·충전").map(c => <option key={c} value={c} style={{ color: "#000" }}>{c}</option>)}
@@ -2053,10 +2107,10 @@ export default function BudgetTracker() {
             </span>
           </button>
         </div>
-        {Object.keys(monthBudget).length > 0 && (
+        {categoryEntries(monthBudget).length > 0 && (
           <div style={{ marginTop: 20 }}>
             <div style={{ fontSize: 13, color: "var(--text-sub)", marginBottom: 8 }}>설정된 예산</div>
-            {Object.entries(monthBudget).map(([cat, amt]) => (
+            {categoryEntries(monthBudget).map(([cat, amt]) => (
               <div key={cat} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "8px 0" }}>
                 <CatChip name={cat} colors={catColors} />
                 <div style={{ display: "flex", alignItems: "center", gap: 8 }}>

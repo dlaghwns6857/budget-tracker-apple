@@ -2,6 +2,12 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import * as repo from '../lib/repository.js'
 import { outboxSize } from '../lib/localCache.js'
 import {
+  TOTAL_KEY,
+  categoryEntries,
+  isEmptyBudget,
+  latestBudgetedMonth,
+} from '../lib/budget.js'
+import {
   DEFAULT_EXPENSE_CATEGORIES,
   DEFAULT_INCOME_CATEGORIES,
   EXPENSE_MAIN_CATEGORIES,
@@ -37,6 +43,7 @@ export function useBudgetData({ onNotice } = {}) {
   const [incCats, setIncCats] = useState(DEFAULT_INCOME_CATEGORIES)
   const [budgets, setBudgets] = useState({})
   const [catColors, setCatColors] = useState({})
+  const [settings, setSettings] = useState(repo.DEFAULT_SETTINGS)
   const [pendingWrites, setPendingWrites] = useState(0)
 
   const notify = useRef(onNotice)
@@ -64,6 +71,7 @@ export function useBudgetData({ onNotice } = {}) {
         : DEFAULT_INCOME_CATEGORIES,
     )
     setBudgets(normalizeBudgetMap(data.budgets || {}))
+    if (data.settings) setSettings({ ...repo.DEFAULT_SETTINGS, ...data.settings })
     setCatColors(
       buildCategoryColorMap(
         [
@@ -412,6 +420,14 @@ export function useBudgetData({ onNotice } = {}) {
     [settle],
   )
 
+  const setTotalBudget = useCallback(
+    async (month, amount) => {
+      if (!amount || amount <= 0) return deleteBudget(month, TOTAL_KEY)
+      return setBudget(month, TOTAL_KEY, amount)
+    },
+    [setBudget, deleteBudget],
+  )
+
   const setMonthBudgets = useCallback(
     async (month, map) => {
       let previous
@@ -430,6 +446,56 @@ export function useBudgetData({ onNotice } = {}) {
     },
     [settle],
   )
+
+  const updateSettings = useCallback(
+    async (patch) => {
+      let previous
+      setSettings((prev) => {
+        previous = prev
+        return { ...prev, ...patch }
+      })
+      const result = await repo.saveSettings({ ...previous, ...patch })
+      refreshPending()
+      if (!result.ok && !result.queued) {
+        setSettings(previous)
+        announce('설정을 저장하지 못했어요.')
+        return false
+      }
+      return true
+    },
+    [announce, refreshPending],
+  )
+
+  // Carry the last budget forward into a month that has none.
+  //
+  // Only ever fills an empty month, so it cannot overwrite something already
+  // set, and it says so rather than changing the numbers silently.
+  const carriedMonth = useRef(null)
+  useEffect(() => {
+    if (!loaded || !settings.carryOverBudget) return
+    const ym = getYM(todayStr())
+    if (carriedMonth.current === ym) return
+    if (!isEmptyBudget(budgets[ym])) return
+
+    const source = latestBudgetedMonth(budgets, ym)
+    if (!source) return
+
+    carriedMonth.current = ym
+    const entries = [
+      ...categoryEntries(budgets[source]),
+      ...(budgets[source][TOTAL_KEY] ? [[TOTAL_KEY, budgets[source][TOTAL_KEY]]] : []),
+    ].map(([category, amount]) => ({ month: ym, category, amount }))
+    if (!entries.length) return
+
+    // Materialising the carried budget is this effect's purpose; the
+    // carriedMonth guard and the empty-month check keep it to once.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setBudgets((prev) => ({ ...prev, [ym]: { ...budgets[source] } }))
+    repo.budgets.setMany(entries).then(() => {
+      refreshPending()
+      announce(`${source.slice(5)}월 예산을 이번 달에 이어서 적용했어요.`)
+    })
+  }, [loaded, settings.carryOverBudget, budgets, announce, refreshPending])
 
   // ── Backup restore ─────────────────────────────────────────────────
   const restoreBackup = useCallback(
@@ -503,7 +569,10 @@ export function useBudgetData({ onNotice } = {}) {
     addCategory,
     deleteCategory,
     setCategoryColor,
+    settings,
+    updateSettings,
     setBudget,
+    setTotalBudget,
     deleteBudget,
     setMonthBudgets,
     restoreBackup,
