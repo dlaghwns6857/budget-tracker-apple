@@ -574,6 +574,7 @@ export default function BudgetTracker() {
   const [maxAmt, setMaxAmt] = useState("");
   const [filterCategory, setFilterCategory] = useState("all");
   const [filterRecurring, setFilterRecurring] = useState("all");
+  const [allMonths, setAllMonths] = useState(false);
   const [dateFrom, setDateFrom] = useState("");
   const [dateTo, setDateTo] = useState("");
   const toast = toastState;
@@ -690,25 +691,47 @@ export default function BudgetTracker() {
     [transactions, month]
   );
 
+  // The list tab can look past the selected month; searching a memo you cannot
+  // date is the main reason to search at all.
+  const searchScope = useMemo(
+    () => (allMonths
+      ? [...transactions].sort((a, b) => b.date.localeCompare(a.date))
+      : monthTxs),
+    [allMonths, transactions, monthTxs],
+  );
+
   const filteredTxs = useMemo(() => {
-    let list = monthTxs;
+    let list = searchScope;
     if (filterType !== "all") list = list.filter(t => t.type === filterType);
-    if (searchQ) list = list.filter(t => (t.category && t.category.includes(searchQ)) || (t.subCategory && t.subCategory.includes(searchQ)) || (t.mainCategory && t.mainCategory.includes(searchQ)) || (t.memo && t.memo.includes(searchQ)));
+    if (searchQ) {
+      // Case-insensitive: "Netflix" has to find a memo typed "netflix".
+      const needle = searchQ.trim().toLowerCase();
+      const hit = (value) => Boolean(value) && String(value).toLowerCase().includes(needle);
+      list = list.filter(t => hit(t.category) || hit(t.subCategory) || hit(t.mainCategory) || hit(t.memo));
+    }
     if (filterCategory !== "all") list = list.filter(t => (t.subCategory || t.category) === filterCategory || t.mainCategory === filterCategory);
     if (filterRecurring === "only") list = list.filter(t => t.isRecurring);
     if (filterRecurring === "exclude") list = list.filter(t => !t.isRecurring);
     if (dateFrom) list = list.filter(t => t.date >= dateFrom);
     if (dateTo) list = list.filter(t => t.date <= dateTo);
-    // [NEW] 금액 범위 필터
     if (minAmt) list = list.filter(t => t.amount >= parseInt(minAmt));
     if (maxAmt) list = list.filter(t => t.amount <= parseInt(maxAmt));
     return list;
-  }, [monthTxs, filterType, searchQ, filterCategory, filterRecurring, dateFrom, dateTo, minAmt, maxAmt]);
+  }, [searchScope, filterType, searchQ, filterCategory, filterRecurring, dateFrom, dateTo, minAmt, maxAmt]);
 
   const filterCategories = useMemo(() => {
-    const scoped = filterType === "all" ? monthTxs : monthTxs.filter((tx) => tx.type === filterType);
-    return [...new Set(scoped.map((tx) => tx.subCategory || tx.category).filter(Boolean))].sort((a, b) => a.localeCompare(b, "ko"));
-  }, [monthTxs, filterType]);
+    const scoped = filterType === "all" ? searchScope : searchScope.filter((tx) => tx.type === filterType);
+    const present = [...new Set(scoped.map((tx) => tx.subCategory || tx.category).filter(Boolean))];
+    // A category absent from this month must stay in the list. Dropping it made
+    // the select look unset while the filter was still applied, so the result
+    // was empty with nothing on screen explaining why.
+    if (filterCategory !== "all" && !present.includes(filterCategory)) present.push(filterCategory);
+    return present.sort((a, b) => a.localeCompare(b, "ko"));
+  }, [searchScope, filterType, filterCategory]);
+
+  const filterCategoryMissing = filterCategory !== "all"
+    && !filteredTxs.length
+    && !searchScope.some((tx) => (tx.subCategory || tx.category) === filterCategory || tx.mainCategory === filterCategory);
 
   const summary = useMemo(() => {
     const now = today();
@@ -1396,17 +1419,45 @@ export default function BudgetTracker() {
           </button>
         )}
       </div>
+      <div style={{ padding: `10px ${GUTTER}px 0`, display: "flex", gap: 6 }}>
+        {[[false, "이번 달"], [true, "전체 기간"]].map(([value, label]) => (
+          <button
+            key={label}
+            onClick={() => setAllMonths(value)}
+            style={S.btnSm(
+              allMonths === value ? "var(--accent-soft)" : "var(--input-bg)",
+              allMonths === value ? "var(--accent-strong)" : "var(--text-sub)",
+            )}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
       <div style={{ padding: `10px ${GUTTER}px 0`, display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, fontSize: 12, color: "var(--text-muted)" }}>
         <span>필터 결과 {filteredTxs.length}건</span>
         {filteredTxs.length > 0 && (
-          <button onClick={() => exportCSV(filteredTxs, `${month}_필터`)} style={{ ...S.btnGhost, fontSize: 12, color: "var(--accent)" }}>
+          <button onClick={() => exportCSV(filteredTxs, allMonths ? "전체_필터" : `${month}_필터`)} style={{ ...S.btnGhost, fontSize: 12, color: "var(--accent)" }}>
             CSV
           </button>
         )}
       </div>
       <div style={{ padding: `0 ${GUTTER}px` }}>
         {filteredTxs.length === 0
-          ? <div style={S.empty}>내역이 없습니다</div>
+          ? (
+            <div style={S.empty}>
+              {filterCategoryMissing ? (
+                <>
+                  <div>{allMonths ? "‘" + filterCategory + "’ 내역이 없어요" : "이 달에는 ‘" + filterCategory + "’ 내역이 없어요"}</div>
+                  <button
+                    onClick={() => setFilterCategory("all")}
+                    style={{ ...S.btnSm(), marginTop: 10 }}
+                  >
+                    카테고리 필터 해제
+                  </button>
+                </>
+              ) : "내역이 없습니다"}
+            </div>
+          )
           : <DayGroupedList
               groups={groupByDate(filteredTxs)}
               colors={catColors}
