@@ -6,6 +6,7 @@ import { useBudgetData } from "./hooks/useBudgetData.js";
 import { evaluateAmountExpression } from "./lib/calculator.js";
 import { countValid, parseQuickEntry } from "./lib/quickEntry.js";
 import { categoryEntries, effectiveTotal, totalOf } from "./lib/budget.js";
+import CategoryManager from "./components/CategoryManager.jsx";
 import { S, GUTTER, rampColor, won } from "./lib/theme.js";
 import {
   CATEGORY_COLORS,
@@ -1557,32 +1558,12 @@ export default function BudgetTracker() {
             <button onClick={() => setShowCatModal(true)} style={S.btnSm()}>추가</button>
           </div>
         </div>
-        <div style={{ fontSize: 13, color: "var(--text-sub)", marginBottom: 8 }}>지출</div>
-        <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 12 }}>
-          {expCats.map(c => (
-            <div key={c} style={{ display: "flex", alignItems: "center", gap: 4 }}>
-              <CatChip name={c} colors={catColors} />
-              {!DEFAULT_EXPENSE_CATEGORIES.includes(c) && (
-                <button onClick={() => removeCategory("expense", c)} style={{ ...S.btnGhost, padding: 2 }}>
-                  <Icon d={Icons.x} size={12} />
-                </button>
-              )}
-            </div>
-          ))}
-        </div>
-        <div style={{ fontSize: 13, color: "var(--text-sub)", marginBottom: 8 }}>수입</div>
-        <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
-          {incCats.map(c => (
-            <div key={c} style={{ display: "flex", alignItems: "center", gap: 4 }}>
-              <CatChip name={c} colors={catColors} />
-              {!DEFAULT_INCOME_CATEGORIES.includes(c) && (
-                <button onClick={() => removeCategory("income", c)} style={{ ...S.btnGhost, padding: 2 }}>
-                  <Icon d={Icons.x} size={12} />
-                </button>
-              )}
-            </div>
-          ))}
-        </div>
+        <CategoryManager
+          expCats={expCats}
+          incCats={incCats}
+          colors={catColors}
+          onDelete={removeCategory}
+        />
       </div>
       <div style={S.card}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
