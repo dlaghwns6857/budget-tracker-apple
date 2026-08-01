@@ -58,6 +58,22 @@ describe('inferExpenseCategory', () => {
   it('routes card repayments to transfers so they leave the spend total', () => {
     assert.equal(inferExpenseCategory('', '카드값 납부').mainCategory, '자산이동·충전')
   })
+
+  it('keeps an exact sub-category over a keyword that merely appears in it', () => {
+    // "월세·대출이자" contains "이자", which is a bank-fee keyword. Rent must
+    // not be filed under 금융·보험·세금.
+    assert.deepEqual(inferExpenseCategory('월세·대출이자', '월세'), {
+      mainCategory: '주거·공과금',
+      subCategory: '월세·대출이자',
+    })
+  })
+
+  it('still applies keyword rules when the category is not a known one', () => {
+    assert.deepEqual(inferExpenseCategory('', '카드 연회비'), {
+      mainCategory: '금융·보험·세금',
+      subCategory: '수수료·이자',
+    })
+  })
 })
 
 describe('normalizeBudgetMap', () => {

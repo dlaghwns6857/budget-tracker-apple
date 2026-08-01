@@ -93,9 +93,13 @@ export const inferExpenseCategory = (category = '', memo = '') => {
   const current = String(category || '').trim()
   const text = `${current} ${memo || ''}`.toLowerCase()
   const known = inferKnownExpenseCategory(current, memo)
-  if (known) return { mainCategory: known.mainCategory, subCategory: known.subCategory }
+  // An exact sub-category name is a decision the user already made, so it wins
+  // over keyword guessing. Checking the keyword rules first meant
+  // "월세·대출이자" matched the "이자" fee keyword and was filed under
+  // 금융·보험·세금 — a rent payment landing in bank charges.
   const exactMain = findMainBySubCategory(current)
   if (exactMain) return { mainCategory: exactMain, subCategory: current }
+  if (known) return { mainCategory: known.mainCategory, subCategory: known.subCategory }
 
   if (textHas(text, ['카드값', '카드대금', '카드 납부', '선결제', '리볼빙'])) return { mainCategory: '자산이동·충전', subCategory: '카드값 납부' }
   if (textHas(text, ['계좌이체', '이체', '생활비통장', '비상금'])) return { mainCategory: '자산이동·충전', subCategory: '계좌이체' }
