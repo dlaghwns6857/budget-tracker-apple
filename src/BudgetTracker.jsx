@@ -5,7 +5,7 @@ import { buildCsvPreview, dedupeImport, guessCsvMapping, parseDelimitedText } fr
 import { useBudgetData } from "./hooks/useBudgetData.js";
 import { evaluateAmountExpression } from "./lib/calculator.js";
 import { countValid, parseQuickEntry } from "./lib/quickEntry.js";
-import { categoryEntries, effectiveTotal, totalOf } from "./lib/budget.js";
+import { categoryEntries, effectiveTotal, previousMonth, totalOf } from "./lib/budget.js";
 import { PERIODS, PERIOD_LABELS, WEEKDAY_LABELS, datesInMonth, describeRule } from "./lib/recurrence.js";
 import CategoryManager from "./components/CategoryManager.jsx";
 import BulkActionBar from "./components/BulkActionBar.jsx";
@@ -347,40 +347,89 @@ function DonutChart({ data, centerLabel = "총 지출" }) {
 }
 
 // ── [NEW] Trend Chart - 6개월 수입/지출 막대 ──
-function TrendChart({ transactions }) {
+function TrendChart({ transactions, months: span = 6, endMonth }) {
+  const now = today();
   const months = [];
-  const now = new Date();
-  for (let i = 5; i >= 0; i--) {
-    const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
+  const [endY, endM] = (endMonth || getYM(now)).split("-").map(Number);
+  for (let i = span - 1; i >= 0; i--) {
+    const d = new Date(endY, endM - 1 - i, 1);
     months.push(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`);
   }
-  const data = months.map(ym => {
-    const txs = transactions.filter(t => getYM(t.date) === ym);
-    const income = txs.filter(t => t.type === "income").reduce((s, t) => s + t.amount, 0);
-    const expense = txs.filter(isActualExpense).reduce((s, t) => s + t.amount, 0);
-    return { ym, income, expense, label: ym.slice(5) + "월" };
+  const data = months.map((ym) => {
+    const txs = transactions.filter((t) => getYM(t.date) === ym);
+    const income = txs.filter((t) => t.type === "income" && t.date <= now).reduce((sum, t) => sum + t.amount, 0);
+    // Spent, not merely scheduled — a future recurring charge would otherwise
+    // make the current month tower over the ones before it.
+    const expense = txs.filter((t) => isSpent(t, now)).reduce((sum, t) => sum + t.amount, 0);
+    return { ym, income, expense, label: `${Number(ym.slice(5))}월` };
   });
-  const maxVal = Math.max(...data.flatMap(d => [d.income, d.expense]), 1);
+  const maxVal = Math.max(...data.flatMap((d) => [d.income, d.expense]), 1);
+
   return (
     <div>
-      <div style={{ display: "flex", alignItems: "flex-end", gap: 6, height: 100 }}>
-        {data.map((d, i) => (
-          <div key={i} style={{ flex: 1, display: "flex", flexDirection: "column", alignItems: "center", height: "100%" }}>
+      <div style={{ display: "flex", alignItems: "flex-end", gap: span > 6 ? 3 : 6, height: 110 }}>
+        {data.map((d) => (
+          <div key={d.ym} style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", alignItems: "center", height: "100%" }}>
             <div style={{ flex: 1, display: "flex", alignItems: "flex-end", gap: 2, width: "100%" }}>
-              <div style={{ flex: 1, background: "var(--income)", opacity: 0.85, borderRadius: "3px 3px 0 0", height: `${d.income / maxVal * 100}%`, minHeight: d.income > 0 ? 3 : 0, transition: "height .5s" }} />
-              <div style={{ flex: 1, background: "var(--expense)", opacity: 0.85, borderRadius: "3px 3px 0 0", height: `${d.expense / maxVal * 100}%`, minHeight: d.expense > 0 ? 3 : 0, transition: "height .5s" }} />
+              <div title={`수입 ${won(d.income)}`} style={{ flex: 1, background: "var(--income)", opacity: 0.85, borderRadius: "3px 3px 0 0", height: `${(d.income / maxVal) * 100}%`, minHeight: d.income > 0 ? 3 : 0, transition: "height .5s" }} />
+              <div title={`지출 ${won(d.expense)}`} style={{ flex: 1, background: "var(--expense)", opacity: 0.85, borderRadius: "3px 3px 0 0", height: `${(d.expense / maxVal) * 100}%`, minHeight: d.expense > 0 ? 3 : 0, transition: "height .5s" }} />
             </div>
-            <span style={{ fontSize: 10, color: "var(--text-muted)", marginTop: 4, whiteSpace: "nowrap" }}>{d.label}</span>
+            <span style={{ fontSize: span > 6 ? 9 : 10, color: "var(--text-muted)", marginTop: 4, whiteSpace: "nowrap" }}>
+              {d.label}
+            </span>
           </div>
         ))}
       </div>
       <div style={{ display: "flex", gap: 16, marginTop: 10, fontSize: 12 }}>
         <span style={{ display: "flex", alignItems: "center", gap: 4, color: "var(--text-sub)" }}>
-          <span style={{ width: 10, height: 10, borderRadius: 2, background: "var(--income)", display: "inline-block" }} />수입
+          <span style={{ width: 10, height: 10, borderRadius: 3, background: "var(--income)", display: "inline-block" }} />수입
         </span>
         <span style={{ display: "flex", alignItems: "center", gap: 4, color: "var(--text-sub)" }}>
-          <span style={{ width: 10, height: 10, borderRadius: 2, background: "var(--expense)", display: "inline-block" }} />지출
+          <span style={{ width: 10, height: 10, borderRadius: 3, background: "var(--expense)", display: "inline-block" }} />지출
         </span>
+      </div>
+    </div>
+  );
+}
+
+// ── Month-over-month line ──
+// The chart shows the shape; this says the one thing you actually wanted from
+// it. Both sides count only what was spent, so a month still in progress is
+// not compared against a full one on unequal terms.
+function MonthComparison({ transactions, month }) {
+  const now = today();
+  const prev = previousMonth(month);
+  const spentIn = (ym) => transactions
+    .filter((t) => getYM(t.date) === ym && isSpent(t, now))
+    .reduce((sum, t) => sum + t.amount, 0);
+
+  const current = spentIn(month);
+  const before = spentIn(prev);
+  if (!before && !current) return null;
+  if (!before) {
+    return <div style={{ fontSize: 13, color: "var(--text-sub)" }}>지난달은 기록이 없어 비교할 수 없어요</div>;
+  }
+
+  const diff = current - before;
+  const pct = Math.round((Math.abs(diff) / before) * 100);
+  const more = diff > 0;
+  const same = diff === 0;
+
+  return (
+    <div style={{ fontSize: 13, color: "var(--text-sub)", lineHeight: 1.6 }}>
+      지난달 같은 항목 대비{" "}
+      {same ? (
+        <strong style={{ color: "var(--text)" }}>변화 없어요</strong>
+      ) : (
+        <>
+          <strong style={{ color: more ? "var(--expense)" : "var(--income)" }}>
+            {won(Math.abs(diff))} {more ? "더" : "덜"}
+          </strong>
+          {" "}썼어요 ({more ? "+" : "−"}{pct}%)
+        </>
+      )}
+      <div style={{ fontSize: 12, color: "var(--text-muted)", marginTop: 2 }}>
+        {Number(prev.slice(5))}월 {won(before)} · {Number(month.slice(5))}월 {won(current)}
       </div>
     </div>
   );
@@ -601,6 +650,7 @@ export default function BudgetTracker() {
   const [filterCategory, setFilterCategory] = useState("all");
   const [filterRecurring, setFilterRecurring] = useState("all");
   const [allMonths, setAllMonths] = useState(false);
+  const [trendSpan, setTrendSpan] = useState(6);
   const [selectMode, setSelectMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState(() => new Set());
   const [bulkBusy, setBulkBusy] = useState(false);
@@ -1594,8 +1644,27 @@ export default function BudgetTracker() {
         </div>
         {/* [NEW] 월별 추세 차트 */}
         <div style={S.card}>
-          <span style={S.cardTitle}>월별 수입/지출 추세 (6개월)</span>
-          <TrendChart transactions={transactions} />
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 14 }}>
+            <span style={{ ...S.cardTitle, marginBottom: 0 }}>수입/지출 추세</span>
+            <div style={{ display: "flex", gap: 4 }}>
+              {[3, 6, 12].map((n) => (
+                <button
+                  key={n}
+                  onClick={() => setTrendSpan(n)}
+                  style={S.btnSm(
+                    trendSpan === n ? "var(--accent-soft)" : "var(--input-bg)",
+                    trendSpan === n ? "var(--accent-strong)" : "var(--text-sub)",
+                  )}
+                >
+                  {n}개월
+                </button>
+              ))}
+            </div>
+          </div>
+          <TrendChart transactions={transactions} months={trendSpan} endMonth={month} />
+          <div style={{ marginTop: 14, paddingTop: 14, borderTop: "1px solid var(--border-soft)" }}>
+            <MonthComparison transactions={transactions} month={month} />
+          </div>
         </div>
         <div style={S.card}>
           <span style={S.cardTitle}>대분류별 지출 비율</span>
