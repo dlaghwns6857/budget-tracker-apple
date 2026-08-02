@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { inferKnownExpenseCategory } from "./categoryRules.js";
 import { buildBackupPayload, mergeBackupData, parseBackupPayload } from "./backup.js";
-import { buildCsvPreview, guessCsvMapping, parseDelimitedText } from "./csvImport.js";
+import { buildCsvPreview, dedupeImport, guessCsvMapping, parseDelimitedText } from "./csvImport.js";
 import { useBudgetData } from "./hooks/useBudgetData.js";
 import { evaluateAmountExpression } from "./lib/calculator.js";
 import { countValid, parseQuickEntry } from "./lib/quickEntry.js";
@@ -32,8 +32,6 @@ const genId = () =>
   typeof crypto !== "undefined" && crypto.randomUUID
     ? crypto.randomUUID()
     : Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
-
-const formatNum = (n) => Number(n || 0).toLocaleString("ko-KR");
 
 // Local-timezone dates throughout: a UTC-based today() rolls over at 09:00 KST.
 const today = () => {
@@ -433,7 +431,7 @@ function Calendar({ month, transactions, onDateClick, selectedDate }) {
     <div style={{ margin: "12px 20px", background: "var(--bg-surface)", borderRadius: 16, border: "1px solid var(--border-soft)", overflow: "hidden", boxShadow: "0 1px 2px rgba(0,0,0,0.04)" }}>
       <div style={{ display: "grid", gridTemplateColumns: "repeat(7, 1fr)", borderBottom: "1px solid var(--border-soft)" }}>
         {dayLabels.map((l, i) => (
-          <div key={i} style={{ textAlign: "center", padding: "10px 0 8px", fontSize: 11, fontWeight: 600, color: i === 0 ? "var(--expense)" : i === 6 ? "#4A90E2" : "var(--text-muted)" }}>{l}</div>
+          <div key={i} style={{ textAlign: "center", padding: "10px 0 8px", fontSize: 11, fontWeight: 600, color: i === 0 ? "var(--weekend-sun)" : i === 6 ? "var(--weekend-sat)" : "var(--text-muted)" }}>{l}</div>
         ))}
       </div>
       {weeks.map((wk, wi) => (
@@ -455,7 +453,7 @@ function Calendar({ month, transactions, onDateClick, selectedDate }) {
                 }}>
                 <div style={{
                   fontSize: 13, fontWeight: isToday || isSelected ? 700 : 400, marginBottom: 4,
-                  color: isSelected ? "var(--accent)" : isToday ? "var(--accent)" : dayOfWeek === 0 ? "var(--expense)" : dayOfWeek === 6 ? "#4A90E2" : "var(--text-sub)",
+                  color: isSelected ? "var(--accent)" : isToday ? "var(--accent)" : dayOfWeek === 0 ? "var(--weekend-sun)" : dayOfWeek === 6 ? "var(--weekend-sat)" : "var(--text-sub)",
                 }}>
                   {isToday
                     ? <span style={{ background: "var(--accent)", color: "#FFFFFF", borderRadius: "50%", width: 22, height: 22, display: "inline-flex", alignItems: "center", justifyContent: "center", fontSize: 12, fontWeight: 700 }}>{d}</span>
@@ -463,8 +461,8 @@ function Calendar({ month, transactions, onDateClick, selectedDate }) {
                 </div>
                 {data && (
                   <div style={{ display: "flex", flexDirection: "column", gap: 2, alignItems: "center" }}>
-                    {data.income > 0 && <span style={{ fontSize: 10, color: "var(--income)", fontWeight: 600, lineHeight: 1.2, fontVariantNumeric: "tabular-nums" }}>+{formatNum(data.income)}</span>}
-                    {data.expense > 0 && <span style={{ fontSize: 10, color: "var(--expense)", fontWeight: 600, lineHeight: 1.2, fontVariantNumeric: "tabular-nums" }}>-{formatNum(data.expense)}</span>}
+                    {data.income > 0 && <span style={{ fontSize: 10, color: "var(--income)", fontWeight: 600, lineHeight: 1.2, fontVariantNumeric: "tabular-nums" }}>+{won(data.income)}</span>}
+                    {data.expense > 0 && <span style={{ fontSize: 10, color: "var(--expense)", fontWeight: 600, lineHeight: 1.2, fontVariantNumeric: "tabular-nums" }}>−{won(data.expense)}</span>}
                   </div>
                 )}
               </div>
@@ -574,6 +572,7 @@ export default function BudgetTracker() {
   const [maxAmt, setMaxAmt] = useState("");
   const [filterCategory, setFilterCategory] = useState("all");
   const [filterRecurring, setFilterRecurring] = useState("all");
+  const [allMonths, setAllMonths] = useState(false);
   const [dateFrom, setDateFrom] = useState("");
   const [dateTo, setDateTo] = useState("");
   const toast = toastState;
@@ -690,25 +689,47 @@ export default function BudgetTracker() {
     [transactions, month]
   );
 
+  // The list tab can look past the selected month; searching a memo you cannot
+  // date is the main reason to search at all.
+  const searchScope = useMemo(
+    () => (allMonths
+      ? [...transactions].sort((a, b) => b.date.localeCompare(a.date))
+      : monthTxs),
+    [allMonths, transactions, monthTxs],
+  );
+
   const filteredTxs = useMemo(() => {
-    let list = monthTxs;
+    let list = searchScope;
     if (filterType !== "all") list = list.filter(t => t.type === filterType);
-    if (searchQ) list = list.filter(t => (t.category && t.category.includes(searchQ)) || (t.subCategory && t.subCategory.includes(searchQ)) || (t.mainCategory && t.mainCategory.includes(searchQ)) || (t.memo && t.memo.includes(searchQ)));
+    if (searchQ) {
+      // Case-insensitive: "Netflix" has to find a memo typed "netflix".
+      const needle = searchQ.trim().toLowerCase();
+      const hit = (value) => Boolean(value) && String(value).toLowerCase().includes(needle);
+      list = list.filter(t => hit(t.category) || hit(t.subCategory) || hit(t.mainCategory) || hit(t.memo));
+    }
     if (filterCategory !== "all") list = list.filter(t => (t.subCategory || t.category) === filterCategory || t.mainCategory === filterCategory);
     if (filterRecurring === "only") list = list.filter(t => t.isRecurring);
     if (filterRecurring === "exclude") list = list.filter(t => !t.isRecurring);
     if (dateFrom) list = list.filter(t => t.date >= dateFrom);
     if (dateTo) list = list.filter(t => t.date <= dateTo);
-    // [NEW] 금액 범위 필터
     if (minAmt) list = list.filter(t => t.amount >= parseInt(minAmt));
     if (maxAmt) list = list.filter(t => t.amount <= parseInt(maxAmt));
     return list;
-  }, [monthTxs, filterType, searchQ, filterCategory, filterRecurring, dateFrom, dateTo, minAmt, maxAmt]);
+  }, [searchScope, filterType, searchQ, filterCategory, filterRecurring, dateFrom, dateTo, minAmt, maxAmt]);
 
   const filterCategories = useMemo(() => {
-    const scoped = filterType === "all" ? monthTxs : monthTxs.filter((tx) => tx.type === filterType);
-    return [...new Set(scoped.map((tx) => tx.subCategory || tx.category).filter(Boolean))].sort((a, b) => a.localeCompare(b, "ko"));
-  }, [monthTxs, filterType]);
+    const scoped = filterType === "all" ? searchScope : searchScope.filter((tx) => tx.type === filterType);
+    const present = [...new Set(scoped.map((tx) => tx.subCategory || tx.category).filter(Boolean))];
+    // A category absent from this month must stay in the list. Dropping it made
+    // the select look unset while the filter was still applied, so the result
+    // was empty with nothing on screen explaining why.
+    if (filterCategory !== "all" && !present.includes(filterCategory)) present.push(filterCategory);
+    return present.sort((a, b) => a.localeCompare(b, "ko"));
+  }, [searchScope, filterType, filterCategory]);
+
+  const filterCategoryMissing = filterCategory !== "all"
+    && !filteredTxs.length
+    && !searchScope.some((tx) => (tx.subCategory || tx.category) === filterCategory || tx.mainCategory === filterCategory);
 
   const summary = useMemo(() => {
     const now = today();
@@ -819,8 +840,8 @@ export default function BudgetTracker() {
   };
 
   const quickItems = useMemo(
-    () => parseQuickEntry(quickText, { today: today(), makeId: (i) => `q-${i}` }),
-    [quickText],
+    () => parseQuickEntry(quickText, { today: today(), makeId: (i) => `q-${i}`, incomeCategories: incCats }),
+    [quickText, incCats],
   );
   const quickValidCount = countValid(quickItems);
 
@@ -1004,17 +1025,21 @@ export default function BudgetTracker() {
 
   const saveImportedOrders = () => {
     if (!importItems.length) return;
-    const existingKeys = new Set(transactions.map(t => `${t.date}|${t.amount}|${t.memo || ""}`));
-    const nextItems = importItems
-      .map(item => ({ ...item, id: genId(), isRecurring: false }))
-      .filter(item => !existingKeys.has(`${item.date}|${item.amount}|${item.memo || ""}`));
-    if (!nextItems.length) {
-      setToast({ message: "이미 등록된 주문으로 보여요." });
+    const { kept, skipped } = dedupeImport(
+      importItems.map(item => ({ ...item, id: genId(), isRecurring: false })),
+      transactions,
+    );
+    if (!kept.length) {
+      setToast({ message: "이미 등록된 내역이에요." });
       return;
     }
-    addTransactions(nextItems);
+    addTransactions(kept);
     setShowImportModal(false);
-    setToast({ message: `${nextItems.length}건을 가계부에 추가했어요.` });
+    setToast({
+      message: skipped
+        ? `${kept.length}건을 추가했어요. 중복 ${skipped}건은 건너뛰었어요.`
+        : `${kept.length}건을 가계부에 추가했어요.`,
+    });
   };
 
   const parseCsvImport = (text = csvText) => {
@@ -1051,6 +1076,7 @@ export default function BudgetTracker() {
       incomeCategories: incCats,
       budgets,
       categoryColors: catColors,
+      settings,
     });
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json;charset=utf-8" });
     const url = URL.createObjectURL(blob);
@@ -1088,6 +1114,7 @@ export default function BudgetTracker() {
       incomeCategories: incCats,
       budgets,
       categoryColors: catColors,
+      settings,
     }, restorePreview);
     await restoreBackup(merged);
     setRestorePreview(null);
@@ -1235,8 +1262,8 @@ export default function BudgetTracker() {
             <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
               {selectedDate && (
                 <div style={{ display: "flex", gap: 10, fontSize: 13 }}>
-                  {dayInc > 0 && <span style={{ color: "var(--income)", fontWeight: 600 }}>+{formatNum(dayInc)}</span>}
-                  {dayExp > 0 && <span style={{ color: "var(--expense)", fontWeight: 600 }}>-{formatNum(dayExp)}</span>}
+                  {dayInc > 0 && <span style={{ color: "var(--income)", fontWeight: 600 }}>+{won(dayInc)}</span>}
+                  {dayExp > 0 && <span style={{ color: "var(--expense)", fontWeight: 600 }}>−{won(dayExp)}</span>}
                 </div>
               )}
               {selectedDate
@@ -1390,17 +1417,45 @@ export default function BudgetTracker() {
           </button>
         )}
       </div>
+      <div style={{ padding: `10px ${GUTTER}px 0`, display: "flex", gap: 6 }}>
+        {[[false, "이번 달"], [true, "전체 기간"]].map(([value, label]) => (
+          <button
+            key={label}
+            onClick={() => setAllMonths(value)}
+            style={S.btnSm(
+              allMonths === value ? "var(--accent-soft)" : "var(--input-bg)",
+              allMonths === value ? "var(--accent-strong)" : "var(--text-sub)",
+            )}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
       <div style={{ padding: `10px ${GUTTER}px 0`, display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, fontSize: 12, color: "var(--text-muted)" }}>
         <span>필터 결과 {filteredTxs.length}건</span>
         {filteredTxs.length > 0 && (
-          <button onClick={() => exportCSV(filteredTxs, `${month}_필터`)} style={{ ...S.btnGhost, fontSize: 12, color: "var(--accent)" }}>
+          <button onClick={() => exportCSV(filteredTxs, allMonths ? "전체_필터" : `${month}_필터`)} style={{ ...S.btnGhost, fontSize: 12, color: "var(--accent)" }}>
             CSV
           </button>
         )}
       </div>
       <div style={{ padding: `0 ${GUTTER}px` }}>
         {filteredTxs.length === 0
-          ? <div style={S.empty}>내역이 없습니다</div>
+          ? (
+            <div style={S.empty}>
+              {filterCategoryMissing ? (
+                <>
+                  <div>{allMonths ? "‘" + filterCategory + "’ 내역이 없어요" : "이 달에는 ‘" + filterCategory + "’ 내역이 없어요"}</div>
+                  <button
+                    onClick={() => setFilterCategory("all")}
+                    style={{ ...S.btnSm(), marginTop: 10 }}
+                  >
+                    카테고리 필터 해제
+                  </button>
+                </>
+              ) : "내역이 없습니다"}
+            </div>
+          )
           : <DayGroupedList
               groups={groupByDate(filteredTxs)}
               colors={catColors}

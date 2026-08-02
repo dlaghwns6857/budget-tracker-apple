@@ -146,3 +146,34 @@ export function buildCsvPreview(rows, mapping, fallbackYear) {
     })
     .filter((item) => item.date && item.amount > 0);
 }
+
+/**
+ * Identity of an imported row for duplicate detection.
+ *
+ * Comparing the memo verbatim meant one differing space or a change of case
+ * let the same charge in twice, which is the failure that matters: a card
+ * statement re-imported after an edit silently doubles the month.
+ */
+export function importKey({ date, amount, memo }) {
+  const normalizedMemo = String(memo || '')
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+  return `${date}|${Number(amount) || 0}|${normalizedMemo}`
+}
+
+/**
+ * Drop rows already present, and rows repeated inside the batch itself — a
+ * statement listing the same charge twice used to import both.
+ */
+export function dedupeImport(items, existing = []) {
+  const seen = new Set(existing.map(importKey))
+  const kept = []
+  items.forEach((item) => {
+    const key = importKey(item)
+    if (seen.has(key)) return
+    seen.add(key)
+    kept.push(item)
+  })
+  return { kept, skipped: items.length - kept.length }
+}

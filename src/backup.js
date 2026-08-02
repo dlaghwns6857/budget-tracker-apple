@@ -1,9 +1,9 @@
-export const BACKUP_VERSION = 1;
+export const BACKUP_VERSION = 2;
 
 const asArray = (value) => (Array.isArray(value) ? value : []);
 const asObject = (value) => (value && typeof value === "object" && !Array.isArray(value) ? value : {});
 
-export function buildBackupPayload({ transactions, recurring, expenseCategories, incomeCategories, budgets, categoryColors }) {
+export function buildBackupPayload({ transactions, recurring, expenseCategories, incomeCategories, budgets, categoryColors, settings }) {
   return {
     version: BACKUP_VERSION,
     exportedAt: new Date().toISOString(),
@@ -14,6 +14,7 @@ export function buildBackupPayload({ transactions, recurring, expenseCategories,
       incomeCategories: asArray(incomeCategories),
       budgets: asObject(budgets),
       categoryColors: asObject(categoryColors),
+      settings: asObject(settings),
     },
   };
 }
@@ -29,6 +30,9 @@ export function parseBackupPayload(raw) {
     incomeCategories: asArray(data.incomeCategories),
     budgets: asObject(data.budgets),
     categoryColors: asObject(data.categoryColors),
+    // Version 1 files predate settings; an empty object restores as "nothing
+    // hidden, nothing carried over", which is what those files meant.
+    settings: asObject(data.settings),
   };
 }
 
@@ -48,6 +52,27 @@ export function mergeBudgets(current, incoming) {
   return next;
 }
 
+/**
+ * Settings are three different shapes and each merges differently: hidden
+ * categories are a set, custom parents are a map, and the carry-over flag is a
+ * single value the incoming file decides.
+ */
+export function mergeSettings(current, incoming) {
+  const a = asObject(current);
+  const b = asObject(incoming);
+  return {
+    ...a,
+    ...b,
+    hiddenCategories: Array.from(
+      new Set([...asArray(a.hiddenCategories), ...asArray(b.hiddenCategories)]),
+    ),
+    customCategoryParents: {
+      ...asObject(a.customCategoryParents),
+      ...asObject(b.customCategoryParents),
+    },
+  };
+}
+
 export function mergeBackupData(current, incoming) {
   const backup = parseBackupPayload(incoming);
   return {
@@ -57,5 +82,6 @@ export function mergeBackupData(current, incoming) {
     incomeCategories: Array.from(new Set([...asArray(current.incomeCategories), ...backup.incomeCategories])),
     budgets: mergeBudgets(current.budgets, backup.budgets),
     categoryColors: { ...asObject(current.categoryColors), ...backup.categoryColors },
+    settings: mergeSettings(current.settings, backup.settings),
   };
 }

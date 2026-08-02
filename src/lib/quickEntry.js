@@ -1,5 +1,4 @@
-import { createCategoryFields } from '../categoryRules.js'
-import { inferExpenseCategory } from './categories.js'
+import { inferExpenseCategory, DEFAULT_INCOME_CATEGORIES } from './categories.js'
 
 // One transaction per line, written the way you would say it:
 //
@@ -80,12 +79,25 @@ function takeAmount(text) {
 const looksLikeIncome = (text) =>
   INCOME_HINTS.some((hint) => text.includes(hint))
 
+// Income has no keyword table the way expenses do, so a line used to be filed
+// under whatever word was typed: "보너스 50만" invented a 보너스 category that
+// existed nowhere else. The memo is free text; the category has to come from
+// the categories that actually exist.
+function resolveIncomeCategory(memo, incomeCategories) {
+  const known = incomeCategories.length ? incomeCategories : DEFAULT_INCOME_CATEGORIES
+  const text = memo.toLowerCase()
+  const match =
+    known.find((name) => text === name.toLowerCase()) ||
+    known.find((name) => text.includes(name.toLowerCase()))
+  return match || '기타수입'
+}
+
 /**
  * Parse free text into transaction drafts, one per non-empty line.
  * Lines without a usable amount are returned with `valid: false` so the caller
  * can show them as skipped rather than dropping them silently.
  */
-export function parseQuickEntry(text, { today, makeId } = {}) {
+export function parseQuickEntry(text, { today, makeId, incomeCategories = [] } = {}) {
   const todayStr = today || new Date().toISOString().slice(0, 10)
   const nextId = makeId || ((index) => `quick-${index}`)
 
@@ -112,7 +124,10 @@ export function parseQuickEntry(text, { today, makeId } = {}) {
       const type = explicitIncome || (!explicitExpense && looksLikeIncome(memo)) ? 'income' : 'expense'
       const fields =
         type === 'income'
-          ? createCategoryFields({ type, memo, category: memo })
+          ? (() => {
+              const category = resolveIncomeCategory(memo, incomeCategories)
+              return { mainCategory: '수입', subCategory: category, category }
+            })()
           : (() => {
               const inferred = inferExpenseCategory('', memo)
               return {
