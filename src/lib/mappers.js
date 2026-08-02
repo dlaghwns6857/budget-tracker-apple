@@ -32,7 +32,13 @@ export const toRecurringRow = (item) => ({
   id: String(item.id),
   type: item.type || 'expense',
   amount: Number(item.amount) || 0,
+  // `day` stays populated for every period so a row written by this version is
+  // still readable by one that only understands monthly.
   day: Number(item.day) || 1,
+  period: item.period || 'monthly',
+  weekday: Number.isInteger(item.weekday) ? item.weekday : null,
+  month: item.period === 'yearly' ? Number(item.month) || 1 : null,
+  anchor: item.period === 'biweekly' ? item.anchor || null : null,
   main_category: item.mainCategory || null,
   sub_category: item.subCategory || item.category || null,
   category: item.category || item.subCategory || null,
@@ -45,6 +51,11 @@ export const fromRecurringRow = (row) => ({
   type: row.type,
   amount: row.amount,
   day: row.day,
+  // Rows written before periods existed have no column; they are monthly.
+  period: row.period || 'monthly',
+  weekday: Number.isInteger(row.weekday) ? row.weekday : 0,
+  month: row.month || 1,
+  anchor: row.anchor || null,
   mainCategory: row.main_category || '',
   subCategory: row.sub_category || row.category || '',
   category: row.category || row.sub_category || '',

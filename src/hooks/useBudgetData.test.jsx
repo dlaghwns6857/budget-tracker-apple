@@ -127,6 +127,38 @@ describe('recurring materialisation', () => {
     await waitFor(() => assert.equal(remote.txSaveMany.mock.calls.length, 1))
   })
 
+  it('writes a weekly charge once per occurrence', async () => {
+    await mount({
+      recurring: [rent({ id: 'rec-pass', period: 'weekly', weekday: 1, amount: 30000, memo: '정기권' })],
+    })
+    await waitFor(() => assert.equal(remote.txSaveMany.mock.calls.length, 1))
+
+    const written = remote.txSaveMany.mock.calls[0][0]
+    assert.ok(written.length >= 4, `주간이면 4~5건이어야 하는데 ${written.length}건`)
+    assert.equal(new Set(written.map((t) => t.date)).size, written.length, '날짜가 중복되면 안 됨')
+    written.forEach((t) => assert.equal(new Date(`${t.date}T00:00:00`).getDay(), 1))
+  })
+
+  it('does not re-write occurrences that already exist', async () => {
+    const monday = (() => {
+      const d = new Date()
+      d.setDate(1)
+      while (d.getDay() !== 1) d.setDate(d.getDate() + 1)
+      return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+    })()
+    await mount({
+      recurring: [rent({ id: 'rec-pass', period: 'weekly', weekday: 1 })],
+      transactions: [{
+        id: 't1', type: 'expense', amount: 30000, date: monday,
+        category: '대중교통', recurringId: 'rec-pass', isRecurring: true,
+      }],
+    })
+    await waitFor(() => assert.equal(remote.txSaveMany.mock.calls.length, 1))
+
+    const dates = remote.txSaveMany.mock.calls[0][0].map((t) => t.date)
+    assert.ok(!dates.includes(monday), '이미 있는 회차를 다시 씀')
+  })
+
   it('writes each charge exactly once even as state churns', async () => {
     const view = await mount({ recurring: [rent()] })
     await waitFor(() => assert.equal(remote.txSaveMany.mock.calls.length, 1))

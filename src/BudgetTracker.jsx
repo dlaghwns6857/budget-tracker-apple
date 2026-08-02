@@ -6,6 +6,7 @@ import { useBudgetData } from "./hooks/useBudgetData.js";
 import { evaluateAmountExpression } from "./lib/calculator.js";
 import { countValid, parseQuickEntry } from "./lib/quickEntry.js";
 import { categoryEntries, effectiveTotal, totalOf } from "./lib/budget.js";
+import { PERIODS, PERIOD_LABELS, WEEKDAY_LABELS, datesInMonth, describeRule } from "./lib/recurrence.js";
 import CategoryManager from "./components/CategoryManager.jsx";
 import { subCategoriesFor, toggleHidden, visible } from "./lib/categoryVisibility.js";
 import { S, GUTTER, rampColor, won } from "./lib/theme.js";
@@ -610,6 +611,9 @@ export default function BudgetTracker() {
   const [rMainCat, setRMainCat] = useState(DEFAULT_EXPENSE_MAIN);
   const [rCat, setRCat] = useState("");
   const [rDay, setRDay] = useState("1");
+  const [rPeriod, setRPeriod] = useState("monthly");
+  const [rWeekday, setRWeekday] = useState("1");
+  const [rMonth, setRMonth] = useState("1");
   const [rMemo, setRMemo] = useState("");
   const [syncCurrentMonthRecurring, setSyncCurrentMonthRecurring] = useState(true);
   // Category form
@@ -883,6 +887,7 @@ export default function BudgetTracker() {
   const openAddRec = () => {
     setEditRec(null);
     setRType("expense"); setRAmount(""); setRMainCat(DEFAULT_EXPENSE_MAIN); setRCat(""); setRDay("1"); setRMemo("");
+    setRPeriod("monthly"); setRWeekday("1"); setRMonth("1");
     setSyncCurrentMonthRecurring(true);
     setShowRecModal(true);
   };
@@ -892,6 +897,9 @@ export default function BudgetTracker() {
     setRType(normalized.type); setRAmount(String(normalized.amount));
     setRMainCat(normalized.type === "expense" ? normalized.mainCategory : DEFAULT_EXPENSE_MAIN);
     setRCat(normalized.subCategory || normalized.category); setRDay(String(normalized.day)); setRMemo(normalized.memo || "");
+    setRPeriod(normalized.period || "monthly");
+    setRWeekday(String(Number.isInteger(normalized.weekday) ? normalized.weekday : 1));
+    setRMonth(String(normalized.month || 1));
     setSyncCurrentMonthRecurring(true);
     setShowRecModal(true);
   };
@@ -905,21 +913,31 @@ export default function BudgetTracker() {
         : { mainCategory: rMainCat, subCategory: rCat, category: rCat })
       : { mainCategory: "수입", subCategory: rCat, category: rCat };
 
-    const day = parseInt(rDay);
-    await saveRecurring({ ...(editRec || {}), type: rType, amount: amt, ...categoryFields, day, memo: rMemo });
+    const rule = {
+      period: rPeriod,
+      day: parseInt(rDay),
+      weekday: parseInt(rWeekday),
+      month: parseInt(rMonth),
+      // Biweekly counts whole weeks from here, so a new one anchors today.
+      anchor: rPeriod === "biweekly" ? (editRec?.anchor || today()) : null,
+    };
+    await saveRecurring({ ...(editRec || {}), type: rType, amount: amt, ...categoryFields, ...rule, memo: rMemo });
 
     // Bring this month's already-generated rows in line with the edit.
     if (editRec && syncCurrentMonthRecurring) {
       const ym = getYM(today());
-      const scheduled = `${ym}-${String(day).padStart(2, "0")}`;
-      const affected = transactions.filter((t) =>
-        getYM(t.date) === ym && (
-          t.recurringId === editRec.id ||
-          (!t.recurringId && t.memo === editRec.memo && Number(t.amount) === Number(editRec.amount) &&
-            t.date === `${ym}-${String(Number(editRec.day)).padStart(2, "0")}`)
-        ));
+      const affected = transactions.filter((t) => t.recurringId === editRec.id && getYM(t.date) === ym);
+      const scheduled = datesInMonth(rule, ym);
+      // Moving the date only has an unambiguous answer when the rule produces
+      // a single occurrence and a single row exists for it. Remapping four
+      // weekly rows onto five new dates does not, so those keep their dates
+      // and only their details change.
+      const canMove = affected.length === 1 && scheduled.length === 1;
       await Promise.all(affected.map((t) =>
-        updateTransaction({ ...t, type: rType, amount: amt, ...categoryFields, memo: rMemo, date: scheduled })));
+        updateTransaction({
+          ...t, type: rType, amount: amt, ...categoryFields, memo: rMemo,
+          date: canMove ? scheduled[0] : t.date,
+        })));
     }
     setShowRecModal(false);
   };
@@ -1589,7 +1607,7 @@ export default function BudgetTracker() {
                 <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
                   <CatChip name={r.subCategory || r.category} colors={catColors} />
                   {r.mainCategory && r.type === "expense" && <span style={{ fontSize: 12, color: "var(--text-muted)" }}>{r.mainCategory}</span>}
-                  <span style={{ fontSize: 12, color: "var(--text-sub)" }}>매월 {r.day}일</span>
+                  <span style={{ fontSize: 12, color: "var(--text-sub)" }}>{describeRule(r)}</span>
                 </div>
                 {r.memo && <div style={{ fontSize: 12, color: "var(--text-sub)", marginTop: 4 }}>{r.memo}</div>}
               </div>
@@ -2051,11 +2069,64 @@ export default function BudgetTracker() {
             {rCats.map(c => <option key={c} value={c} style={{ color: "#000" }}>{c}</option>)}
           </select>
         </Field>
-        <Field label="매월 결제일">
-          <select style={S.select} value={rDay} onChange={e => setRDay(e.target.value)}>
-            {Array.from({ length: 31 }, (_, i) => <option key={i + 1} value={i + 1} style={{ color: "#000" }}>{i + 1}일</option>)}
-          </select>
+        <Field label="반복 주기">
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: 6 }}>
+            {PERIODS.map((p) => (
+              <button
+                key={p}
+                onClick={() => setRPeriod(p)}
+                style={S.btnSm(
+                  rPeriod === p ? "var(--accent-soft)" : "var(--input-bg)",
+                  rPeriod === p ? "var(--accent-strong)" : "var(--text-sub)",
+                )}
+              >
+                {PERIOD_LABELS[p]}
+              </button>
+            ))}
+          </div>
         </Field>
+
+        {(rPeriod === "weekly" || rPeriod === "biweekly") && (
+          <Field label="무슨 요일">
+            <select style={S.select} value={rWeekday} onChange={e => setRWeekday(e.target.value)}>
+              {WEEKDAY_LABELS.map((label, i) => (
+                <option key={i} value={i} style={{ color: "#000" }}>{label}요일</option>
+              ))}
+            </select>
+          </Field>
+        )}
+
+        {rPeriod === "yearly" && (
+          <Field label="몇 월">
+            <select style={S.select} value={rMonth} onChange={e => setRMonth(e.target.value)}>
+              {Array.from({ length: 12 }, (_, i) => (
+                <option key={i + 1} value={i + 1} style={{ color: "#000" }}>{i + 1}월</option>
+              ))}
+            </select>
+          </Field>
+        )}
+
+        {(rPeriod === "monthly" || rPeriod === "yearly") && (
+          <Field label="며칠">
+            <select style={S.select} value={rDay} onChange={e => setRDay(e.target.value)}>
+              {Array.from({ length: 31 }, (_, i) => (
+                <option key={i + 1} value={i + 1} style={{ color: "#000" }}>{i + 1}일</option>
+              ))}
+            </select>
+          </Field>
+        )}
+
+        <div style={{ fontSize: 13, color: "var(--text-sub)", marginBottom: 16, marginTop: -4 }}>
+          {describeRule({
+            period: rPeriod,
+            day: parseInt(rDay),
+            weekday: parseInt(rWeekday),
+            month: parseInt(rMonth),
+          })}
+          {rPeriod === "monthly" && parseInt(rDay) > 28 && (
+            <span style={{ color: "var(--text-muted)" }}> · 짧은 달에는 말일에 잡혀요</span>
+          )}
+        </div>
         <Field label="메모">
           <input style={S.input} placeholder="예: 넷플릭스, 월세 등" value={rMemo} onChange={e => setRMemo(e.target.value)} />
         </Field>

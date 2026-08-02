@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import * as repo from '../lib/repository.js'
 import { outboxSize } from '../lib/localCache.js'
+import { datesInMonth, occurrenceKey } from '../lib/recurrence.js'
 import {
   TOTAL_KEY,
   categoryEntries,
@@ -279,7 +280,9 @@ export function useBudgetData({ onNotice } = {}) {
           refreshPending()
         }
       }
-      applied.current.delete(`${getYM(todayStr())}:${id}`)
+      applied.current.forEach((key) => {
+        if (key.startsWith(`${id}@`)) applied.current.delete(key)
+      })
     },
     [settle, transactions, refreshPending],
   )
@@ -295,31 +298,39 @@ export function useBudgetData({ onNotice } = {}) {
     if (!loaded || !recurring.length) return
     const ym = getYM(todayStr())
 
+    // One row per occurrence, not per charge. A weekly item lands four or five
+    // times in a month, so a recurring id alone can no longer say whether this
+    // month is already covered — the date has to be part of the identity.
     const existing = new Set(
-      transactions.filter((t) => t.recurringId && getYM(t.date) === ym).map((t) => t.recurringId),
+      transactions
+        .filter((t) => t.recurringId && getYM(t.date) === ym)
+        .map((t) => occurrenceKey(t.recurringId, t.date)),
     )
-    // Keyed per charge, not per month: a guard that only remembered "this month
-    // is done" swallowed every recurring item added later in the session.
-    const missing = recurring.filter(
-      (r) => !existing.has(r.id) && !applied.current.has(`${ym}:${r.id}`),
-    )
-    if (!missing.length) return
 
-    missing.forEach((r) => applied.current.add(`${ym}:${r.id}`))
-    const generated = missing.map((r) => ({
-      id: genId(),
-      type: r.type,
-      amount: r.amount,
-      category: r.category,
-      mainCategory: r.mainCategory,
-      subCategory: r.subCategory || r.category,
-      date: `${ym}-${String(r.day).padStart(2, '0')}`,
-      memo: r.memo || '',
-      isRecurring: true,
-      recurringId: r.id,
-    }))
+    const generated = []
+    recurring.forEach((r) => {
+      datesInMonth(r, ym).forEach((date) => {
+        const key = occurrenceKey(r.id, date)
+        if (existing.has(key) || applied.current.has(key)) return
+        applied.current.add(key)
+        generated.push({
+          id: genId(),
+          type: r.type,
+          amount: r.amount,
+          category: r.category,
+          mainCategory: r.mainCategory,
+          subCategory: r.subCategory || r.category,
+          date,
+          memo: r.memo || '',
+          isRecurring: true,
+          recurringId: r.id,
+        })
+      })
+    })
+    if (!generated.length) return
+
     // Materialising this month's recurring charges is the whole point of this
-    // effect; the per-charge guard above keeps it to once each.
+    // effect; the per-occurrence guard above keeps it to once each.
     addTransactions(generated)
   }, [loaded, recurring, transactions, addTransactions])
 
