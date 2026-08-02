@@ -293,4 +293,14 @@ export const rampColor = (index) => RAMP[Math.min(index, RAMP.length - 1)]
 /** ₩12,345 — the reference apps lead with the symbol rather than trailing 원. */
 export const won = (n) => `₩${Number(n || 0).toLocaleString('ko-KR')}`
 
+/**
+ * 12,345 — no symbol.
+ *
+ * A calendar cell is a seventh of the screen. "−₩127,650" does not fit, and
+ * wrapping split the sign onto its own line above the number. The reference
+ * apps drop the symbol in the grid for the same reason: the column is already
+ * labelled as money by everything around it.
+ */
+export const wonPlain = (n) => Number(n || 0).toLocaleString('ko-KR')
+
 export default S

@@ -11,7 +11,7 @@ import { PERIODS, PERIOD_LABELS, WEEKDAY_LABELS, datesInMonth, describeRule } fr
 import CategoryManager from "./components/CategoryManager.jsx";
 import BulkActionBar from "./components/BulkActionBar.jsx";
 import { subCategoriesFor, toggleHidden, visible } from "./lib/categoryVisibility.js";
-import { S, GUTTER, rampColor, won } from "./lib/theme.js";
+import { S, GUTTER, rampColor, won, wonPlain } from "./lib/theme.js";
 import {
   CATEGORY_COLORS,
   DEFAULT_EXPENSE_CATEGORIES,
@@ -523,7 +523,7 @@ function Calendar({ month, transactions, onDateClick, selectedDate }) {
             return (
               <div key={di} onClick={() => onDateClick && onDateClick(dateStr)}
                 style={{
-                  padding: "7px 2px 8px", textAlign: "center", cursor: "pointer",
+                  padding: "7px 1px 8px", textAlign: "center", cursor: "pointer",
                   background: isSelected ? "var(--accent-soft)" : isToday ? "rgba(45,199,176,0.06)" : "transparent",
                   borderRadius: 0, minHeight: 56, transition: "background .15s", position: "relative",
                   borderLeft: isSelected ? "2px solid var(--accent)" : "2px solid transparent",
@@ -538,8 +538,16 @@ function Calendar({ month, transactions, onDateClick, selectedDate }) {
                 </div>
                 {data && (
                   <div style={{ display: "flex", flexDirection: "column", gap: 2, alignItems: "center" }}>
-                    {data.income > 0 && <span style={{ fontSize: 10, color: "var(--income)", fontWeight: 600, lineHeight: 1.2, fontVariantNumeric: "tabular-nums" }}>+{won(data.income)}</span>}
-                    {data.expense > 0 && <span style={{ fontSize: 10, color: "var(--expense)", fontWeight: 600, lineHeight: 1.2, fontVariantNumeric: "tabular-nums" }}>−{won(data.expense)}</span>}
+                    {data.income > 0 && (
+                      <span style={{ fontSize: 10, color: "var(--income)", fontWeight: 600, lineHeight: 1.2, whiteSpace: "nowrap" }}>
+                        +{wonPlain(data.income)}
+                      </span>
+                    )}
+                    {data.expense > 0 && (
+                      <span style={{ fontSize: 10, color: "var(--expense)", fontWeight: 600, lineHeight: 1.2, whiteSpace: "nowrap" }}>
+                        −{wonPlain(data.expense)}
+                      </span>
+                    )}
                   </div>
                 )}
               </div>
