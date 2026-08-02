@@ -45,11 +45,12 @@ export function useBudgetData({ onNotice } = {}) {
   const [budgets, setBudgets] = useState({})
   const [catColors, setCatColors] = useState({})
   const [settings, setSettings] = useState(repo.DEFAULT_SETTINGS)
+  const [accounts, setAccounts] = useState([])
   const [pendingWrites, setPendingWrites] = useState(0)
 
-  const latest = useRef({ transactions: [], recurring: [], budgets: {}, catColors: {}, settings: {} })
+  const latest = useRef({ transactions: [], recurring: [], budgets: {}, catColors: {}, settings: {}, accounts: [] })
   useEffect(() => {
-    latest.current = { transactions, recurring, budgets, catColors, settings }
+    latest.current = { transactions, recurring, budgets, catColors, settings, accounts }
   })
 
   const notify = useRef(onNotice)
@@ -78,6 +79,7 @@ export function useBudgetData({ onNotice } = {}) {
     )
     setBudgets(normalizeBudgetMap(data.budgets || {}))
     if (data.settings) setSettings({ ...repo.DEFAULT_SETTINGS, ...data.settings })
+    setAccounts(data.accounts || [])
     setCatColors(
       buildCategoryColorMap(
         [
@@ -531,6 +533,78 @@ export function useBudgetData({ onNotice } = {}) {
     })
   }, [loaded, settings.carryOverBudget, budgets, announce, refreshPending])
 
+  // ── Accounts ───────────────────────────────────────────────────────
+  const saveAccount = useCallback(
+    async (draft) => {
+      const account = { ...draft, id: draft.id || genId() }
+      const previous = latest.current.accounts.find((a) => a.id === account.id) || null
+      setAccounts((prev) => {
+        const next = prev.some((a) => a.id === account.id)
+          ? prev.map((a) => (a.id === account.id ? account : a))
+          : [...prev, account]
+        // Only one default; setting a new one clears the old.
+        return account.isDefault
+          ? next.map((a) => (a.id === account.id ? a : { ...a, isDefault: false }))
+          : next
+      })
+
+      const writes = [repo.accounts.save(account)]
+      if (account.isDefault) {
+        latest.current.accounts
+          .filter((a) => a.isDefault && a.id !== account.id)
+          .forEach((a) => writes.push(repo.accounts.save({ ...a, isDefault: false })))
+      }
+      const results = await Promise.all(writes)
+      const result = results.find((r) => !r.ok) || { ok: true }
+
+      settle(
+        result,
+        () =>
+          setAccounts((prev) =>
+            previous
+              ? prev.map((a) => (a.id === account.id ? previous : a))
+              : prev.filter((a) => a.id !== account.id),
+          ),
+        '계좌',
+      )
+      return account
+    },
+    [settle],
+  )
+
+  const deleteAccount = useCallback(
+    async (id) => {
+      const removed = latest.current.accounts.find((a) => a.id === id) || null
+      if (!removed) return false
+      setAccounts((prev) => prev.filter((a) => a.id !== id))
+      // The database clears account_id on delete; mirror that locally so the
+      // rows show as 미지정 straight away rather than pointing at nothing.
+      setTransactions((prev) =>
+        prev.map((t) => (t.accountId === id ? { ...t, accountId: null } : t)),
+      )
+      const result = await repo.accounts.remove(id)
+      return settle(result, () => setAccounts((prev) => [...prev, removed]), '계좌')
+    },
+    [settle],
+  )
+
+  /** Record what the bank actually says, and when it said it. */
+  const reconcileAccount = useCallback(
+    async (id, balance, asOf) => {
+      const previous = latest.current.accounts.find((a) => a.id === id) || null
+      if (!previous) return false
+      const updated = { ...previous, balance: Number(balance) || 0, balanceAsOf: asOf }
+      setAccounts((prev) => prev.map((a) => (a.id === id ? updated : a)))
+      const result = await repo.accounts.save(updated)
+      return settle(
+        result,
+        () => setAccounts((prev) => prev.map((a) => (a.id === id ? previous : a))),
+        '잔액',
+      )
+    },
+    [settle],
+  )
+
   // ── Backup restore ─────────────────────────────────────────────────
   const restoreBackup = useCallback(
     async (merged) => {
@@ -586,8 +660,9 @@ export function useBudgetData({ onNotice } = {}) {
       incomeCategories: incCats,
       budgets,
       categoryColors: catColors,
+      accounts,
     })
-  }, [loaded, transactions, recurring, expCats, incCats, budgets, catColors])
+  }, [loaded, transactions, recurring, expCats, incCats, budgets, catColors, accounts])
 
   return {
     loaded,
@@ -612,6 +687,10 @@ export function useBudgetData({ onNotice } = {}) {
     setCategoryColor,
     settings,
     updateSettings,
+    accounts,
+    saveAccount,
+    deleteAccount,
+    reconcileAccount,
     setBudget,
     setTotalBudget,
     deleteBudget,

@@ -3,8 +3,10 @@ import {
   budgetId,
   budgetMapFromRows,
   categoryId,
+  fromAccountRow,
   fromRecurringRow,
   fromTransactionRow,
+  toAccountRow,
   toRecurringRow,
   toTransactionRow,
 } from './mappers.js'
@@ -21,6 +23,7 @@ const TABLES = {
   recurring: 'recurring_transactions',
   categories: 'categories',
   budgets: 'budgets',
+  accounts: 'accounts',
 }
 
 const SETTINGS_KEY = 'app_settings'
@@ -41,6 +44,7 @@ export const CACHE_KEYS = {
   budgets: 'budgets',
   categoryColors: 'cat-colors',
   settings: 'settings',
+  accounts: 'accounts',
 }
 
 async function selectAll(table, { order, ascending = true } = {}) {
@@ -90,12 +94,15 @@ export async function fetchAll() {
   if (!hasSupabaseConfig) return fromCache()
 
   try {
-    const [txRows, recRows, catRows, budgetRows, settings] = await Promise.all([
+    const [txRows, recRows, catRows, budgetRows, settings, accountRows] = await Promise.all([
       selectAll(TABLES.transactions, { order: 'date', ascending: false }),
       selectAll(TABLES.recurring, { order: 'day' }),
       selectAll(TABLES.categories, { order: 'name' }),
       selectAll(TABLES.budgets, { order: 'month' }),
       readSettings().catch(() => ({ ...DEFAULT_SETTINGS })),
+      // The table may not exist yet on a database that has not taken the
+      // migration; an empty list simply hides the feature.
+      selectAll(TABLES.accounts, { order: 'sort_order' }).catch(() => []),
     ])
 
     const result = {
@@ -108,6 +115,7 @@ export async function fetchAll() {
         {},
       ),
       budgets: budgetMapFromRows(budgetRows),
+      accounts: accountRows.map(fromAccountRow),
       settings,
       source: 'remote',
     }
@@ -128,6 +136,7 @@ function fromCache() {
     incomeCategories: readCache(CACHE_KEYS.incomeCategories, []),
     budgets: readCache(CACHE_KEYS.budgets, {}),
     categoryColors: readCache(CACHE_KEYS.categoryColors, {}),
+    accounts: readCache(CACHE_KEYS.accounts, []),
     settings: readCache(CACHE_KEYS.settings, { ...DEFAULT_SETTINGS }),
     source: 'local',
   }
@@ -252,6 +261,22 @@ export const budgets = {
     const results = await Promise.all(
       entries.map(({ month, category, amount }) => this.set(month, category, amount)),
     )
+    return { ok: results.every((r) => r.ok), queued: results.filter((r) => r.queued).length }
+  },
+}
+
+export const accounts = {
+  save: (account) =>
+    mutate({
+      table: TABLES.accounts,
+      id: String(account.id),
+      kind: 'upsert',
+      payload: toAccountRow(account),
+    }),
+  remove: (id) =>
+    mutate({ table: TABLES.accounts, id: String(id), kind: 'delete', payload: null }),
+  async saveMany(list) {
+    const results = await Promise.all(list.map((a) => this.save(a)))
     return { ok: results.every((r) => r.ok), queued: results.filter((r) => r.queued).length }
   },
 }
