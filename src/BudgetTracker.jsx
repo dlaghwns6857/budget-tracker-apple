@@ -5,6 +5,7 @@ import { buildCsvPreview, dedupeImport, guessCsvMapping, parseDelimitedText } fr
 import { useBudgetData } from "./hooks/useBudgetData.js";
 import { evaluateAmountExpression } from "./lib/calculator.js";
 import { countValid, parseQuickEntry } from "./lib/quickEntry.js";
+import { frequentEntries, toQuickLine } from "./lib/frequent.js";
 import { categoryEntries, effectiveTotal, previousMonth, totalOf } from "./lib/budget.js";
 import { PERIODS, PERIOD_LABELS, WEEKDAY_LABELS, datesInMonth, describeRule } from "./lib/recurrence.js";
 import CategoryManager from "./components/CategoryManager.jsx";
@@ -928,6 +929,12 @@ export default function BudgetTracker() {
     [quickText, incCats],
   );
   const quickValidCount = countValid(quickItems);
+  const frequent = useMemo(() => frequentEntries(transactions), [transactions]);
+
+  const appendQuickLine = (entry) => {
+    const line = toQuickLine(entry);
+    setQuickText((prev) => (prev.trim() ? `${prev.replace(/\s+$/, "")}\n${line}` : line));
+  };
 
   const applyQuickOverride = (item) => {
     const picked = quickOverrides[item.raw];
@@ -2044,6 +2051,27 @@ export default function BudgetTracker() {
             <div style={{ fontSize: 14, color: "var(--text-sub)", marginBottom: 10 }}>
               한 줄에 하나씩, 말하듯이 적으면 알아서 분류해요.
             </div>
+
+            {/* Built from what has actually been recorded, so it is this
+                person's habits rather than a guess at them. */}
+            {frequent.length > 0 && (
+              <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 12 }}>
+                {frequent.map((entry) => (
+                  <button
+                    key={entry.key}
+                    onClick={() => appendQuickLine(entry)}
+                    style={{
+                      ...S.btnSm("var(--bg-tile)", "var(--text)"),
+                      display: "flex", alignItems: "center", gap: 6,
+                      border: "1px solid var(--border-soft)",
+                    }}
+                  >
+                    <span>{entry.memo}</span>
+                    <span style={{ color: "var(--text-muted)", fontWeight: 500 }}>{won(entry.amount)}</span>
+                  </button>
+                ))}
+              </div>
+            )}
             <textarea
               style={{ ...S.input, minHeight: 110, resize: "vertical", lineHeight: 1.6 }}
               placeholder={"점심 12000\n스타벅스 4500원"}
