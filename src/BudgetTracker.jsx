@@ -11,6 +11,8 @@ import { PERIODS, PERIOD_LABELS, WEEKDAY_LABELS, datesInMonth, describeRule } fr
 import CategoryManager from "./components/CategoryManager.jsx";
 import BulkActionBar from "./components/BulkActionBar.jsx";
 import AnnualReport from "./components/AnnualReport.jsx";
+import AccountManager, { AccountForm, ReconcileForm } from "./components/AccountManager.jsx";
+import { activeAccounts, defaultAccount, estimatedBalance } from "./lib/accounts.js";
 import { subCategoriesFor, toggleHidden, visible } from "./lib/categoryVisibility.js";
 import { S, GUTTER, rampColor, won, wonPlain } from "./lib/theme.js";
 import {
@@ -665,6 +667,7 @@ export default function BudgetTracker() {
     setBudget, setTotalBudget, deleteBudget, setMonthBudgets, restoreBackup,
     updateTransactions, deleteTransactions,
     settings, updateSettings,
+    accounts, saveAccount, deleteAccount, reconcileAccount,
   } = useBudgetData({ onNotice: showNotice });
   const [showTxModal, setShowTxModal] = useState(false);
   const [showRecModal, setShowRecModal] = useState(false);
@@ -683,6 +686,14 @@ export default function BudgetTracker() {
   const [trendSpan, setTrendSpan] = useState(6);
   const [statsView, setStatsView] = useState("month");
   const [reportYear, setReportYear] = useState(() => Number(today().slice(0, 4)));
+  const [showAccountModal, setShowAccountModal] = useState(false);
+  const [showReconcileModal, setShowReconcileModal] = useState(false);
+  const [accountDraft, setAccountDraft] = useState({ name: "", kind: "bank", isDefault: false });
+  const [reconcileTarget, setReconcileTarget] = useState(null);
+  const [reconcileBalance, setReconcileBalance] = useState("");
+  const [reconcileDate, setReconcileDate] = useState(today());
+  const [accountBusy, setAccountBusy] = useState(false);
+  const [fAccount, setFAccount] = useState("");
   const [selectMode, setSelectMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState(() => new Set());
   const [bulkBusy, setBulkBusy] = useState(false);
@@ -903,6 +914,7 @@ export default function BudgetTracker() {
     const safeDate = typeof overrideDate === "string" ? overrideDate : today();
     setEditTx(null);
     setFType("expense"); setFAmount(""); setFMainCat(DEFAULT_EXPENSE_MAIN); setFCat(""); setFDate(safeDate); setFMemo("");
+    setFAccount(defaultAccount(accounts)?.id || "");
     setQuickText(""); setTxMode("quick");
     setShowTxModal(true);
   };
@@ -913,6 +925,7 @@ export default function BudgetTracker() {
     setFType(normalized.type); setFAmount(String(normalized.amount));
     setFMainCat(normalized.type === "expense" ? normalized.mainCategory : DEFAULT_EXPENSE_MAIN);
     setFCat(normalized.subCategory || normalized.category); setFDate(normalized.date); setFMemo(normalized.memo || "");
+    setFAccount(normalized.accountId || "");
     setShowTxModal(true);
   };
 
@@ -952,7 +965,7 @@ export default function BudgetTracker() {
 
     setIsSubmittingTx(true);
     try {
-      const draft = { type: fType, amount: amt, ...categoryFields, date: fDate, memo: fMemo };
+      const draft = { type: fType, amount: amt, ...categoryFields, date: fDate, memo: fMemo, accountId: fAccount || null };
       if (editTx) await updateTransaction({ ...editTx, ...draft });
       else await addTransaction(draft);
 
@@ -993,7 +1006,11 @@ export default function BudgetTracker() {
   };
 
   const saveQuickEntries = async () => {
-    const drafts = quickItems.filter((item) => item.valid).map(applyQuickOverride);
+    const fallbackAccount = defaultAccount(accounts)?.id || null;
+    const drafts = quickItems
+      .filter((item) => item.valid)
+      .map(applyQuickOverride)
+      .map((item) => ({ ...item, accountId: fallbackAccount }));
     if (!drafts.length) return;
     setIsSavingQuick(true);
     try {
@@ -1172,6 +1189,54 @@ export default function BudgetTracker() {
       exitSelectMode();
     } finally {
       setBulkBusy(false);
+    }
+  };
+
+  const openAddAccount = () => {
+    setAccountDraft({ name: "", kind: "bank", isDefault: accounts.length === 0 });
+    setShowAccountModal(true);
+  };
+  const openEditAccount = (account) => {
+    setAccountDraft({ ...account });
+    setShowAccountModal(true);
+  };
+  const submitAccount = async () => {
+    if (!accountDraft.name.trim()) return;
+    setAccountBusy(true);
+    try {
+      await saveAccount({ ...accountDraft, name: accountDraft.name.trim() });
+      setShowAccountModal(false);
+      setToast({ message: "계좌를 저장했어요" });
+    } finally {
+      setAccountBusy(false);
+    }
+  };
+  const removeAccount = async (account) => {
+    const used = transactions.filter((t) => t.accountId === account.id).length;
+    const message = used
+      ? `'${account.name}'을 삭제할까요?
+연결된 내역 ${used}건은 지워지지 않고 '미지정'이 됩니다.`
+      : `'${account.name}'을 삭제할까요?`;
+    if (!window.confirm(message)) return;
+    await deleteAccount(account.id);
+    setToast({ message: "계좌를 삭제했어요" });
+  };
+
+  const openReconcile = (account) => {
+    setReconcileTarget(account);
+    setReconcileBalance(account.balance ? String(account.balance) : "");
+    setReconcileDate(account.balanceAsOf || today());
+    setShowReconcileModal(true);
+  };
+  const submitReconcile = async () => {
+    if (!reconcileTarget || !reconcileBalance) return;
+    setAccountBusy(true);
+    try {
+      await reconcileAccount(reconcileTarget.id, parseInt(reconcileBalance), reconcileDate);
+      setShowReconcileModal(false);
+      setToast({ message: `${reconcileTarget.name} 잔액을 맞췄어요` });
+    } finally {
+      setAccountBusy(false);
     }
   };
 
@@ -1424,6 +1489,36 @@ export default function BudgetTracker() {
             </span>
           </div>
         </div>
+
+        {activeAccounts(accounts).length > 0 && (
+          <div style={S.card}>
+            <span style={S.cardTitle}>계좌</span>
+            {activeAccounts(accounts).map((account) => {
+              const est = estimatedBalance(account, transactions, today());
+              return (
+                <div key={account.id} style={{ ...S.row, marginBottom: 6 }}>
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div style={{ fontSize: 14, fontWeight: 600, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                      {account.name}
+                    </div>
+                    <div style={{ fontSize: 11, color: "var(--text-muted)", marginTop: 2 }}>
+                      {est.confirmed
+                        ? `${account.balanceAsOf.slice(5)} 확인${est.spent > 0 ? ` · 이후 −${won(est.spent)}` : ""}`
+                        : "잔액 미확인"}
+                    </div>
+                  </div>
+                  {est.confirmed ? (
+                    <span style={{ fontSize: 16, fontWeight: 800, whiteSpace: "nowrap", color: est.balance < 0 ? "var(--expense)" : "var(--text)" }}>
+                      {won(est.balance)}
+                    </span>
+                  ) : (
+                    <button onClick={() => openReconcile(account)} style={S.btnSm()}>맞추기</button>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
 
         <Calendar month={month} transactions={monthTxs} selectedDate={selectedDate} onDateClick={(d) => setSelectedDate(selectedDate === d ? null : d)} />
 
@@ -1902,6 +1997,17 @@ export default function BudgetTracker() {
         }
       </div>
       <div style={S.card}>
+        <AccountManager
+          accounts={accounts}
+          transactions={transactions}
+          asOf={today()}
+          onAdd={openAddAccount}
+          onEdit={openEditAccount}
+          onDelete={removeAccount}
+          onReconcile={openReconcile}
+        />
+      </div>
+      <div style={S.card}>
         <span style={S.cardTitle}>백업 / 복원</span>
         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
           <button onClick={exportBackup} style={S.btn("var(--accent-soft)", "var(--accent-strong)")}>JSON 백업</button>
@@ -2266,6 +2372,16 @@ export default function BudgetTracker() {
             disabled={isSubmittingTx}
           />
         </Field>
+        {activeAccounts(accounts).length > 0 && (
+          <Field label="결제수단">
+            <select style={S.select} value={fAccount} onChange={e => setFAccount(e.target.value)} disabled={isSubmittingTx}>
+              <option value="" style={{ color: "#000" }}>미지정</option>
+              {activeAccounts(accounts).map(a => (
+                <option key={a.id} value={a.id} style={{ color: "#000" }}>{a.name}</option>
+              ))}
+            </select>
+          </Field>
+        )}
         <Field label="메모">
           <input style={S.input} placeholder="메모 (선택)" value={fMemo} onChange={e => setFMemo(e.target.value)} disabled={isSubmittingTx} />
         </Field>
@@ -2398,6 +2514,28 @@ export default function BudgetTracker() {
           </label>
         )}
         <button onClick={submitRec} style={S.btn()}>{editRec ? "수정" : "등록"}</button>
+      </Modal>
+
+      <Modal open={showAccountModal} onClose={() => setShowAccountModal(false)} title={accountDraft.id ? "계좌 수정" : "계좌 추가"}>
+        <AccountForm
+          draft={accountDraft}
+          onChange={setAccountDraft}
+          onSubmit={submitAccount}
+          submitting={accountBusy}
+        />
+      </Modal>
+
+      <Modal open={showReconcileModal} onClose={() => setShowReconcileModal(false)} title="잔액 맞추기">
+        <ReconcileForm
+          account={reconcileTarget}
+          balance={reconcileBalance}
+          asOf={reconcileDate}
+          onDateChange={setReconcileDate}
+          onSubmit={submitReconcile}
+          submitting={accountBusy}
+        >
+          <AmountInput style={S.input} value={reconcileBalance} onChange={setReconcileBalance} />
+        </ReconcileForm>
       </Modal>
 
       {/* ── Category Modal ── */}

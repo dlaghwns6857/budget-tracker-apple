@@ -14,11 +14,13 @@ alter table public.recurring_transactions  add column if not exists user_id uuid
 alter table public.categories              add column if not exists user_id uuid references auth.users(id) on delete cascade;
 alter table public.budgets                 add column if not exists user_id uuid references auth.users(id) on delete cascade;
 alter table public.app_metadata            add column if not exists user_id uuid references auth.users(id) on delete cascade;
+alter table public.accounts                add column if not exists user_id uuid references auth.users(id) on delete cascade;
 
 create index if not exists transactions_user_id_idx           on public.transactions (user_id);
 create index if not exists recurring_transactions_user_id_idx on public.recurring_transactions (user_id);
 create index if not exists categories_user_id_idx             on public.categories (user_id);
 create index if not exists budgets_user_id_idx                on public.budgets (user_id);
+create index if not exists accounts_user_id_idx               on public.accounts (user_id);
 
 -- ── Step 2: claim the existing rows ─────────────────────────────────────────
 -- Replace the literal below with the uuid of YOUR account, then run this block.
@@ -29,6 +31,7 @@ create index if not exists budgets_user_id_idx                on public.budgets 
 --   update public.categories             set user_id = 'PASTE-YOUR-UUID' where user_id is null;
 --   update public.budgets                set user_id = 'PASTE-YOUR-UUID' where user_id is null;
 --   update public.app_metadata           set user_id = 'PASTE-YOUR-UUID' where user_id is null;
+--   update public.accounts               set user_id = 'PASTE-YOUR-UUID' where user_id is null;
 --
 -- Verify no orphans remain before continuing:
 --   select count(*) from public.transactions where user_id is null;   -- must be 0
@@ -40,6 +43,7 @@ create index if not exists budgets_user_id_idx                on public.budgets 
 --   alter table public.recurring_transactions alter column user_id set not null;
 --   alter table public.categories             alter column user_id set not null;
 --   alter table public.budgets                alter column user_id set not null;
+--   alter table public.accounts               alter column user_id set not null;
 
 -- ── Step 4: replace the open policies ───────────────────────────────────────
 -- This project also hosts a game that uses anonymous sign-in, so `authenticated`
@@ -60,7 +64,7 @@ do $$
 declare
   t text;
 begin
-  foreach t in array array['transactions', 'recurring_transactions', 'categories', 'budgets', 'app_metadata']
+  foreach t in array array['transactions', 'recurring_transactions', 'categories', 'budgets', 'app_metadata', 'accounts']
   loop
     execute format('drop policy if exists "Public can read %1$s" on public.%1$I', t);
     execute format('drop policy if exists "Public can write %1$s" on public.%1$I', t);
@@ -88,3 +92,4 @@ alter table public.recurring_transactions  alter column user_id set default auth
 alter table public.categories              alter column user_id set default auth.uid();
 alter table public.budgets                 alter column user_id set default auth.uid();
 alter table public.app_metadata            alter column user_id set default auth.uid();
+alter table public.accounts                alter column user_id set default auth.uid();

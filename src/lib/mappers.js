@@ -13,6 +13,7 @@ export const toTransactionRow = (tx) => ({
   memo: tx.memo || null,
   is_recurring: Boolean(tx.isRecurring),
   recurring_id: tx.recurringId || null,
+  account_id: tx.accountId || null,
 })
 
 export const fromTransactionRow = (row) => ({
@@ -26,6 +27,7 @@ export const fromTransactionRow = (row) => ({
   memo: row.memo || '',
   isRecurring: Boolean(row.is_recurring),
   recurringId: row.recurring_id || undefined,
+  accountId: row.account_id || null,
 })
 
 export const toRecurringRow = (item) => ({
@@ -84,3 +86,29 @@ export function budgetRowsFromMap(budgets = {}) {
     })),
   )
 }
+
+export const toAccountRow = (account) => ({
+  id: String(account.id),
+  name: String(account.name || '').trim(),
+  kind: account.kind || 'bank',
+  color: account.color || null,
+  balance: Number(account.balance) || 0,
+  // The date the figure was read off the bank. Null means never reconciled,
+  // which the UI reports rather than papering over with a guess.
+  balance_as_of: account.balanceAsOf || null,
+  is_default: Boolean(account.isDefault),
+  sort_order: Number(account.sortOrder) || 0,
+  archived: Boolean(account.archived),
+})
+
+export const fromAccountRow = (row) => ({
+  id: row.id,
+  name: row.name || '',
+  kind: row.kind || 'bank',
+  color: row.color || null,
+  balance: Number(row.balance) || 0,
+  balanceAsOf: row.balance_as_of || null,
+  isDefault: Boolean(row.is_default),
+  sortOrder: Number(row.sort_order) || 0,
+  archived: Boolean(row.archived),
+})
