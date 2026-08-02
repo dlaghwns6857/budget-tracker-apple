@@ -10,6 +10,7 @@ import { categoryEntries, effectiveTotal, previousMonth, totalOf } from "./lib/b
 import { PERIODS, PERIOD_LABELS, WEEKDAY_LABELS, datesInMonth, describeRule } from "./lib/recurrence.js";
 import CategoryManager from "./components/CategoryManager.jsx";
 import BulkActionBar from "./components/BulkActionBar.jsx";
+import AnnualReport from "./components/AnnualReport.jsx";
 import { subCategoriesFor, toggleHidden, visible } from "./lib/categoryVisibility.js";
 import { S, GUTTER, rampColor, won, wonPlain } from "./lib/theme.js";
 import {
@@ -680,6 +681,8 @@ export default function BudgetTracker() {
   const [filterRecurring, setFilterRecurring] = useState("all");
   const [allMonths, setAllMonths] = useState(false);
   const [trendSpan, setTrendSpan] = useState(6);
+  const [statsView, setStatsView] = useState("month");
+  const [reportYear, setReportYear] = useState(() => Number(today().slice(0, 4)));
   const [selectMode, setSelectMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState(() => new Set());
   const [bulkBusy, setBulkBusy] = useState(false);
@@ -1689,8 +1692,24 @@ export default function BudgetTracker() {
       <>
         <div style={S.header}>
           <span style={{ fontSize: 20, fontWeight: 700 }}>통계</span>
-          <MonthPicker value={month} onChange={setMonth} />
+          {statsView === "month" && <MonthPicker value={month} onChange={setMonth} />}
         </div>
+        <div style={S.segment}>
+          {[["month", "이번 달"], ["year", "연간"]].map(([id, label]) => (
+            <button key={id} onClick={() => setStatsView(id)} style={S.segmentBtn(statsView === id)}>
+              {label}
+            </button>
+          ))}
+        </div>
+        {statsView === "year" ? (
+          <AnnualReport
+            transactions={transactions}
+            year={reportYear}
+            onYearChange={setReportYear}
+            asOf={today()}
+          />
+        ) : (
+        <>
         {/* [NEW] 월별 추세 차트 */}
         <div style={S.card}>
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 14 }}>
@@ -1752,6 +1771,8 @@ export default function BudgetTracker() {
             </span>
           </button>
         </div>
+        </>
+        )}
       </>
     );
   };
