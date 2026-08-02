@@ -1,12 +1,20 @@
--- ⚠️ NOT APPLIED AUTOMATICALLY. This file deliberately lives outside
--- supabase/migrations/ so that `supabase db push` does not run it on a merge to
--- main. Read supabase/pending/README.md before running any of it.
+-- ✅ APPLIED 2026-08-02 to project agswuqrreubaodrawntn.
 --
--- What this does: replaces the "anyone with the anon key may read, write and
--- delete everything" policies with per-user ownership.
+-- Kept as the record of what was done. It is still outside supabase/migrations/
+-- so `supabase db push` will not replay it — the database already has all of
+-- this, and the owner uuid below is specific to one account.
 --
--- Applying this WITHOUT completing step 2 below will make the app look empty,
--- because every existing row has a null user_id and will match no policy.
+-- Owner: dlaghwns6857@gmail.com (d0e4a554-e68c-4ee0-9492-e7ade3b84ade)
+--
+-- What it did: replaced the "anyone with the anon key may read, write and
+-- delete everything" policies with per-user ownership, across all seven tables
+-- this app owns — including budget_store, which held a complete duplicate of
+-- every transaction as JSON and would otherwise have left the whole history
+-- readable behind a locked front door.
+--
+-- Verified afterwards by querying as each role: anon sees 0 rows, an anonymous
+-- sign-in sees 0 rows, the owner sees all of them, and the two other apps
+-- sharing this project are untouched.
 
 -- ── Step 1: add the owner column ────────────────────────────────────────────
 alter table public.transactions            add column if not exists user_id uuid references auth.users(id) on delete cascade;
@@ -23,7 +31,7 @@ create index if not exists budgets_user_id_idx                on public.budgets 
 create index if not exists accounts_user_id_idx               on public.accounts (user_id);
 
 -- ── Step 2: claim the existing rows ─────────────────────────────────────────
--- Replace the literal below with the uuid of YOUR account, then run this block.
+-- Done: 228 rows across six tables, plus six in budget_store.
 -- Find it after signing in once:  select id, email from auth.users where email = 'you@example.com';
 --
 --   update public.transactions           set user_id = 'PASTE-YOUR-UUID' where user_id is null;
