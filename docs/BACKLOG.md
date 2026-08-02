@@ -106,8 +106,16 @@ iOS 16.4+ PWA는 웹 푸시가 됩니다. 다만 **Supabase Edge Function + cron
 
 ---
 
-## 아직 적용되지 않은 것
+## ✅ RLS 잠금 — 2026-08-02 완료
 
-**RLS 잠금.** 현재 정책은 anon에 전체 read/write/delete를 허용하고, anon 키는 배포 번들에 들어 있습니다. SQL과 로그인 화면은 준비돼 있지만 적용은 수동입니다 — 계정 생성 → uid 백필 → 정책 교체 → `VITE_REQUIRE_AUTH=true` 순서를 지켜야 하고, 중간에 멈추면 앱이 빈 화면이 됩니다.
+7개 테이블 전부 `auth.uid() = user_id` + 익명 사용자 배제로 교체했습니다. `budget_store`도 포함 — 전체 거래 144건이 JSON으로 복사돼 있어서, 빼놓으면 잠근 의미가 없었습니다.
 
-→ [`supabase/pending/README.md`](../supabase/pending/README.md)
+역할별로 직접 조회해 검증: anon 0건, 익명 로그인 0건, 소유자 전체. 뉴스 요약(1132건)과 메이플 캠프(5건)는 영향 없음.
+
+**남은 단계 하나:** Vercel에 `VITE_REQUIRE_AUTH=true` 추가 후 재배포 → 로그인 화면이 켜집니다.
+
+### 남은 보안 항목
+
+- **anon 키 rotate는 여전히 하지 마세요.** 뉴스·메이플이 같은 키를 씁니다. RLS를 잠갔으므로 키가 노출돼도 가계부 데이터는 안전합니다.
+- 어드바이저의 `auth_allow_anonymous_sign_ins` 경고 6건은 **오탐**입니다. 정책이 `authenticated` 역할을 대상으로 하는 걸 보고 경고하는데, `is_owner()` 함수 안에서 `is_anonymous`를 배제하고 있어 실제로는 막힙니다(익명 로그인 0건으로 확인).
+- Supabase 대시보드에서 **Leaked Password Protection**을 켜두면 좋습니다 (Auth → Policies).
