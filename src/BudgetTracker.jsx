@@ -12,6 +12,7 @@ import CategoryManager from "./components/CategoryManager.jsx";
 import BulkActionBar from "./components/BulkActionBar.jsx";
 import AnnualReport from "./components/AnnualReport.jsx";
 import AccountManager, { AccountForm, ReconcileForm } from "./components/AccountManager.jsx";
+import ReceiptField from "./components/ReceiptField.jsx";
 import { activeAccounts, defaultAccount, estimatedBalance } from "./lib/accounts.js";
 import { subCategoriesFor, toggleHidden, visible } from "./lib/categoryVisibility.js";
 import { S, GUTTER, rampColor, won, wonPlain } from "./lib/theme.js";
@@ -668,6 +669,7 @@ export default function BudgetTracker() {
     updateTransactions, deleteTransactions,
     settings, updateSettings,
     accounts, saveAccount, deleteAccount, reconcileAccount,
+    attachReceipt, removeReceipt, receiptUrl,
   } = useBudgetData({ onNotice: showNotice });
   const [showTxModal, setShowTxModal] = useState(false);
   const [showRecModal, setShowRecModal] = useState(false);
@@ -2385,6 +2387,14 @@ export default function BudgetTracker() {
         <Field label="메모">
           <input style={S.input} placeholder="메모 (선택)" value={fMemo} onChange={e => setFMemo(e.target.value)} disabled={isSubmittingTx} />
         </Field>
+        {editTx && (
+          <ReceiptField
+            receiptPath={transactions.find(t => t.id === editTx.id)?.receiptPath || null}
+            onAttach={(file) => attachReceipt(editTx.id, file)}
+            onRemove={() => removeReceipt(editTx.id)}
+            getUrl={receiptUrl}
+          />
+        )}
 
         {editTx ? (
           <button

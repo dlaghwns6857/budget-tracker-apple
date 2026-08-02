@@ -14,6 +14,7 @@ export const toTransactionRow = (tx) => ({
   is_recurring: Boolean(tx.isRecurring),
   recurring_id: tx.recurringId || null,
   account_id: tx.accountId || null,
+  receipt_path: tx.receiptPath || null,
 })
 
 export const fromTransactionRow = (row) => ({
@@ -28,6 +29,7 @@ export const fromTransactionRow = (row) => ({
   isRecurring: Boolean(row.is_recurring),
   recurringId: row.recurring_id || undefined,
   accountId: row.account_id || null,
+  receiptPath: row.receipt_path || null,
 })
 
 export const toRecurringRow = (item) => ({

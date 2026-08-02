@@ -281,6 +281,58 @@ export const accounts = {
   },
 }
 
+// ── Receipts ────────────────────────────────────────────────────────
+//
+// The bucket is private, so images are never served by URL. Viewing one asks
+// for a signed link that expires; nothing about a receipt is guessable from
+// outside, and a link that leaks stops working on its own.
+
+const RECEIPT_BUCKET = 'receipts'
+const SIGNED_URL_TTL = 60 * 10
+
+export const receipts = {
+  async upload(path, blob) {
+    if (!supabase) return { ok: false, error: new Error('no connection') }
+    try {
+      const { error } = await supabase.storage
+        .from(RECEIPT_BUCKET)
+        .upload(path, blob, { upsert: true, contentType: blob.type || 'image/jpeg' })
+      if (error) throw error
+      return { ok: true, path }
+    } catch (error) {
+      console.warn('Receipt upload failed.', error)
+      return { ok: false, error }
+    }
+  },
+
+  /** A short-lived link for showing one image. Null when it cannot be made. */
+  async signedUrl(path) {
+    if (!supabase || !path) return null
+    try {
+      const { data, error } = await supabase.storage
+        .from(RECEIPT_BUCKET)
+        .createSignedUrl(path, SIGNED_URL_TTL)
+      if (error) throw error
+      return data?.signedUrl || null
+    } catch (error) {
+      console.warn('Could not sign the receipt URL.', error)
+      return null
+    }
+  },
+
+  async remove(path) {
+    if (!supabase || !path) return { ok: true }
+    try {
+      const { error } = await supabase.storage.from(RECEIPT_BUCKET).remove([path])
+      if (error) throw error
+      return { ok: true }
+    } catch (error) {
+      console.warn('Receipt delete failed.', error)
+      return { ok: false, error }
+    }
+  },
+}
+
 /** Cache the current in-memory view so a cold start offline shows something. */
 export function cacheSnapshot(snapshot) {
   Object.entries(CACHE_KEYS).forEach(([field, key]) => {
