@@ -2,6 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import * as repo from '../lib/repository.js'
 import { outboxSize } from '../lib/localCache.js'
 import { datesInMonth, occurrenceKey } from '../lib/recurrence.js'
+import { compressImage, receiptPath } from '../lib/receiptImage.js'
+import { supabase } from '../lib/supabaseClient.js'
 import {
   TOTAL_KEY,
   categoryEntries,
@@ -533,6 +535,67 @@ export function useBudgetData({ onNotice } = {}) {
     })
   }, [loaded, settings.carryOverBudget, budgets, announce, refreshPending])
 
+  // ── Receipts ───────────────────────────────────────────────────────
+  //
+  // The image goes to storage first and the row is only pointed at it once that
+  // has succeeded. Doing it the other way round would leave a transaction
+  // claiming a receipt that was never stored.
+  const attachReceipt = useCallback(
+    async (transactionId, file) => {
+      const tx = latest.current.transactions.find((t) => t.id === transactionId)
+      if (!tx || !file) return false
+
+      const { data } = (await supabase?.auth.getUser()) || {}
+      const userId = data?.user?.id
+      if (!userId) {
+        announce('로그인 후에 영수증을 붙일 수 있어요.')
+        return false
+      }
+
+      const blob = await compressImage(file)
+      const path = receiptPath(userId, transactionId)
+      const upload = await repo.receipts.upload(path, blob)
+      if (!upload.ok) {
+        announce('영수증을 올리지 못했어요.')
+        return false
+      }
+
+      const next = { ...tx, receiptPath: path }
+      setTransactions((prev) => prev.map((t) => (t.id === transactionId ? next : t)))
+      const result = await repo.transactions.save(next)
+      return settle(
+        result,
+        () => setTransactions((prev) => prev.map((t) => (t.id === transactionId ? tx : t))),
+        '영수증',
+      )
+    },
+    [announce, settle],
+  )
+
+  const removeReceipt = useCallback(
+    async (transactionId) => {
+      const tx = latest.current.transactions.find((t) => t.id === transactionId)
+      if (!tx?.receiptPath) return false
+
+      // Clear the reference first. A row pointing at a deleted object shows a
+      // broken image; an orphaned object is invisible and costs a few hundred
+      // kilobytes, so that is the better way to fail.
+      const next = { ...tx, receiptPath: null }
+      setTransactions((prev) => prev.map((t) => (t.id === transactionId ? next : t)))
+      const result = await repo.transactions.save(next)
+      const ok = settle(
+        result,
+        () => setTransactions((prev) => prev.map((t) => (t.id === transactionId ? tx : t))),
+        '영수증',
+      )
+      if (ok) await repo.receipts.remove(tx.receiptPath)
+      return ok
+    },
+    [settle],
+  )
+
+  const receiptUrl = useCallback((path) => repo.receipts.signedUrl(path), [])
+
   // ── Accounts ───────────────────────────────────────────────────────
   const saveAccount = useCallback(
     async (draft) => {
@@ -687,6 +750,9 @@ export function useBudgetData({ onNotice } = {}) {
     setCategoryColor,
     settings,
     updateSettings,
+    attachReceipt,
+    removeReceipt,
+    receiptUrl,
     accounts,
     saveAccount,
     deleteAccount,
