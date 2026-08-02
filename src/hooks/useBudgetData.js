@@ -229,6 +229,47 @@ export function useBudgetData({ onNotice } = {}) {
     [settle],
   )
 
+  // Bulk edits are one write per row, same as a single edit — the repository
+  // has no batch update and inventing one would put a second write path next to
+  // the one everything else uses.
+  const updateTransactions = useCallback(
+    async (ids, patch) => {
+      const wanted = new Set(ids)
+      const before = latest.current.transactions.filter((t) => wanted.has(t.id))
+      if (!before.length) return true
+
+      const after = before.map((t) => normalizeRecordCategory({ ...t, ...patch }))
+      const byId = new Map(after.map((t) => [t.id, t]))
+      setTransactions((prev) => prev.map((t) => byId.get(t.id) || t))
+
+      const result = await repo.transactions.saveMany(after)
+      const restore = new Map(before.map((t) => [t.id, t]))
+      return settle(
+        result,
+        () => setTransactions((prev) => prev.map((t) => restore.get(t.id) || t)),
+        `${before.length}건`,
+      )
+    },
+    [settle],
+  )
+
+  const deleteTransactions = useCallback(
+    async (ids) => {
+      const wanted = new Set(ids)
+      const removed = latest.current.transactions.filter((t) => wanted.has(t.id))
+      if (!removed.length) return true
+
+      setTransactions((prev) => prev.filter((t) => !wanted.has(t.id)))
+      const result = await repo.transactions.removeMany(removed.map((t) => t.id))
+      return settle(
+        result,
+        () => setTransactions((prev) => [...prev, ...removed]),
+        `${removed.length}건 삭제`,
+      )
+    },
+    [settle],
+  )
+
   const clearTransactions = useCallback(async () => {
     const removed = latest.current.transactions
     setTransactions([])
@@ -561,6 +602,8 @@ export function useBudgetData({ onNotice } = {}) {
     updateTransaction,
     deleteTransaction,
     addTransactions,
+    updateTransactions,
+    deleteTransactions,
     clearTransactions,
     saveRecurring,
     deleteRecurring,
