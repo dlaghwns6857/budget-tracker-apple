@@ -14,6 +14,7 @@ import AnnualReport from "./components/AnnualReport.jsx";
 import AccountManager, { AccountForm, ReconcileForm } from "./components/AccountManager.jsx";
 import ReceiptField from "./components/ReceiptField.jsx";
 import { activeAccounts, defaultAccount, estimatedBalance } from "./lib/accounts.js";
+import { buildAlerts } from "./lib/alerts.js";
 import { subCategoriesFor, toggleHidden, visible } from "./lib/categoryVisibility.js";
 import { S, GUTTER, rampColor, won, wonPlain } from "./lib/theme.js";
 import {
@@ -991,6 +992,16 @@ export default function BudgetTracker() {
   const quickValidCount = countValid(quickItems);
   const frequent = useMemo(() => frequentEntries(transactions), [transactions]);
 
+  const alerts = useMemo(
+    () => buildAlerts({
+      transactions, budgets, accounts,
+      month: getYM(today()), today: today(), settings,
+    }),
+    [transactions, budgets, accounts, settings],
+  );
+  const [dismissedAlerts, setDismissedAlerts] = useState(() => new Set());
+  const visibleAlerts = alerts.filter((a) => !dismissedAlerts.has(a.id));
+
   const appendQuickLine = (entry) => {
     const line = toQuickLine(entry);
     setQuickText((prev) => (prev.trim() ? `${prev.replace(/\s+$/, "")}\n${line}` : line));
@@ -1491,6 +1502,39 @@ export default function BudgetTracker() {
             </span>
           </div>
         </div>
+
+        {visibleAlerts.length > 0 && (
+          <div style={{ margin: `12px ${GUTTER}px` }}>
+            {visibleAlerts.map((alert) => {
+              const tone = alert.severity === "high" ? "var(--expense)"
+                : alert.severity === "medium" ? "var(--accent-strong)"
+                : "var(--text-muted)";
+              return (
+                <div
+                  key={alert.id}
+                  style={{
+                    display: "flex", alignItems: "flex-start", gap: 10,
+                    background: "var(--bg-surface)", borderRadius: "var(--radius-card)",
+                    boxShadow: "var(--shadow-card)", padding: "14px 16px", marginBottom: 8,
+                    borderLeft: `3px solid ${tone}`,
+                  }}
+                >
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div style={{ fontSize: 14, fontWeight: 700, color: tone }}>{alert.title}</div>
+                    <div style={{ fontSize: 12, color: "var(--text-muted)", marginTop: 3 }}>{alert.detail}</div>
+                  </div>
+                  <button
+                    onClick={() => setDismissedAlerts((prev) => new Set(prev).add(alert.id))}
+                    style={{ ...S.btnGhost, padding: 2, flexShrink: 0 }}
+                    aria-label="닫기"
+                  >
+                    <Icon d={Icons.x} size={14} />
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        )}
 
         {activeAccounts(accounts).length > 0 && (
           <div style={S.card}>
