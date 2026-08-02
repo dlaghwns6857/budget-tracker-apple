@@ -8,6 +8,7 @@ import { countValid, parseQuickEntry } from "./lib/quickEntry.js";
 import { categoryEntries, effectiveTotal, totalOf } from "./lib/budget.js";
 import { PERIODS, PERIOD_LABELS, WEEKDAY_LABELS, datesInMonth, describeRule } from "./lib/recurrence.js";
 import CategoryManager from "./components/CategoryManager.jsx";
+import BulkActionBar from "./components/BulkActionBar.jsx";
 import { subCategoriesFor, toggleHidden, visible } from "./lib/categoryVisibility.js";
 import { S, GUTTER, rampColor, won } from "./lib/theme.js";
 import {
@@ -182,16 +183,29 @@ function CatChip({ name, colors }) {
 // ── Transaction Row ──
 // A card per transaction, not a divider-separated list: the leading tile gives
 // the eye somewhere to land when scanning a long month.
-function TxRow({ tx, colors, onEdit, onDelete, hideDate = false }) {
+function TxRow({ tx, colors, onEdit, onDelete, hideDate = false, selectable = false, selected = false, onToggleSelect }) {
   const isIncome = tx.type === "income";
   const subCategory = tx.subCategory || tx.category;
   const tone = getCategoryColor(subCategory, colors);
   return (
-    <div style={S.row}>
-      <div style={S.rowIcon(tone + "24")}>
-        <span style={{ fontSize: 15, fontWeight: 800, color: tone }}>
-          {String(subCategory || "?").slice(0, 1)}
-        </span>
+    <div
+      style={{
+        ...S.row,
+        cursor: selectable ? "pointer" : "default",
+        background: selected ? "var(--accent-soft)" : S.row.background,
+      }}
+      onClick={selectable ? () => onToggleSelect(tx.id) : undefined}
+    >
+      <div style={S.rowIcon(selected ? "var(--accent)" : tone + "24")}>
+        {selected ? (
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M20 6L9 17l-5-5" />
+          </svg>
+        ) : (
+          <span style={{ fontSize: 15, fontWeight: 800, color: tone }}>
+            {String(subCategory || "?").slice(0, 1)}
+          </span>
+        )}
       </div>
       <div style={{ flex: 1, minWidth: 0 }}>
         <div style={{
@@ -216,10 +230,12 @@ function TxRow({ tx, colors, onEdit, onDelete, hideDate = false }) {
       }}>
         {isIncome ? "+" : "−"}{won(tx.amount)}
       </div>
-      <div style={{ display: "flex", gap: 2, flexShrink: 0 }}>
-        <button onClick={() => onEdit(tx)} style={S.btnGhost} aria-label="수정"><Icon d={Icons.edit} size={14} /></button>
-        <button onClick={() => onDelete(tx.id)} style={S.btnGhost} aria-label="삭제"><Icon d={Icons.trash} size={14} /></button>
-      </div>
+      {!selectable && (
+        <div style={{ display: "flex", gap: 2, flexShrink: 0 }}>
+          <button onClick={() => onEdit(tx)} style={S.btnGhost} aria-label="수정"><Icon d={Icons.edit} size={14} /></button>
+          <button onClick={() => onDelete(tx.id)} style={S.btnGhost} aria-label="삭제"><Icon d={Icons.trash} size={14} /></button>
+        </div>
+      )}
     </div>
   );
 }
@@ -241,7 +257,7 @@ function groupByDate(list) {
     }));
 }
 
-function DayGroupedList({ groups, colors, onEdit, onDelete, todayStr }) {
+function DayGroupedList({ groups, colors, onEdit, onDelete, todayStr, selectable = false, selectedIds, onToggleSelect }) {
   const weekday = ["일", "월", "화", "수", "목", "금", "토"];
   return groups.map((group) => {
     const d = parseLocalDate(group.date);
@@ -262,7 +278,17 @@ function DayGroupedList({ groups, colors, onEdit, onDelete, todayStr }) {
           </span>
         </div>
         {group.items.map((tx) => (
-          <TxRow key={tx.id} tx={tx} colors={colors} onEdit={onEdit} onDelete={onDelete} hideDate />
+          <TxRow
+            key={tx.id}
+            tx={tx}
+            colors={colors}
+            onEdit={onEdit}
+            onDelete={onDelete}
+            hideDate
+            selectable={selectable}
+            selected={selectable && selectedIds.has(tx.id)}
+            onToggleSelect={onToggleSelect}
+          />
         ))}
       </div>
     );
@@ -558,6 +584,7 @@ export default function BudgetTracker() {
     addTransaction, updateTransaction, deleteTransaction, addTransactions, clearTransactions,
     saveRecurring, deleteRecurring, addCategory, deleteCategory, setCategoryColor,
     setBudget, setTotalBudget, deleteBudget, setMonthBudgets, restoreBackup,
+    updateTransactions, deleteTransactions,
     settings, updateSettings,
   } = useBudgetData({ onNotice: showNotice });
   const [showTxModal, setShowTxModal] = useState(false);
@@ -574,6 +601,9 @@ export default function BudgetTracker() {
   const [filterCategory, setFilterCategory] = useState("all");
   const [filterRecurring, setFilterRecurring] = useState("all");
   const [allMonths, setAllMonths] = useState(false);
+  const [selectMode, setSelectMode] = useState(false);
+  const [selectedIds, setSelectedIds] = useState(() => new Set());
+  const [bulkBusy, setBulkBusy] = useState(false);
   const [dateFrom, setDateFrom] = useState("");
   const [dateTo, setDateTo] = useState("");
   const toast = toastState;
@@ -1001,6 +1031,46 @@ export default function BudgetTracker() {
     if (!window.confirm("모든 거래 내역을 초기화할까요?\n고정비와 예산 설정은 유지됩니다.")) return;
     await clearTransactions();
     setToast({ message: "거래 내역이 초기화되었어요" });
+  };
+
+  const toggleSelected = (id) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id); else next.add(id);
+      return next;
+    });
+  };
+
+  const exitSelectMode = () => {
+    setSelectMode(false);
+    setSelectedIds(new Set());
+  };
+
+  const applyBulkCategory = async (main, sub) => {
+    if (!sub) return;
+    setBulkBusy(true);
+    try {
+      const ids = [...selectedIds];
+      await updateTransactions(ids, { mainCategory: main, subCategory: sub, category: sub });
+      setToast({ message: `${ids.length}건을 '${sub}'로 옮겼어요` });
+      exitSelectMode();
+    } finally {
+      setBulkBusy(false);
+    }
+  };
+
+  const deleteBulk = async () => {
+    const ids = [...selectedIds];
+    if (!ids.length) return;
+    if (!window.confirm(`선택한 ${ids.length}건을 삭제할까요?`)) return;
+    setBulkBusy(true);
+    try {
+      await deleteTransactions(ids);
+      setToast({ message: `${ids.length}건을 삭제했어요` });
+      exitSelectMode();
+    } finally {
+      setBulkBusy(false);
+    }
   };
 
   const clearListFilters = () => {
@@ -1451,11 +1521,25 @@ export default function BudgetTracker() {
       </div>
       <div style={{ padding: `10px ${GUTTER}px 0`, display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, fontSize: 12, color: "var(--text-muted)" }}>
         <span>필터 결과 {filteredTxs.length}건</span>
-        {filteredTxs.length > 0 && (
-          <button onClick={() => exportCSV(filteredTxs, allMonths ? "전체_필터" : `${month}_필터`)} style={{ ...S.btnGhost, fontSize: 12, color: "var(--accent)" }}>
-            CSV
-          </button>
-        )}
+        <div style={{ display: "flex", gap: 4, alignItems: "center" }}>
+          {selectMode ? (
+            <button
+              onClick={() => setSelectedIds(new Set(filteredTxs.map((t) => t.id)))}
+              style={{ ...S.btnGhost, fontSize: 12, color: "var(--accent)" }}
+            >
+              전체 선택
+            </button>
+          ) : filteredTxs.length > 0 && (
+            <button onClick={() => setSelectMode(true)} style={{ ...S.btnGhost, fontSize: 12, color: "var(--accent)" }}>
+              선택
+            </button>
+          )}
+          {filteredTxs.length > 0 && !selectMode && (
+            <button onClick={() => exportCSV(filteredTxs, allMonths ? "전체_필터" : `${month}_필터`)} style={{ ...S.btnGhost, fontSize: 12, color: "var(--accent)" }}>
+              CSV
+            </button>
+          )}
+        </div>
       </div>
       <div style={{ padding: `0 ${GUTTER}px` }}>
         {filteredTxs.length === 0
@@ -1480,6 +1564,9 @@ export default function BudgetTracker() {
               onEdit={openEditTx}
               onDelete={deleteTx}
               todayStr={today()}
+              selectable={selectMode}
+              selectedIds={selectedIds}
+              onToggleSelect={toggleSelected}
             />
         }
       </div>
@@ -1735,7 +1822,7 @@ export default function BudgetTracker() {
           { id: "chart", icon: Icons.chart, label: "통계" },
           { id: "settings", icon: Icons.settings, label: "설정" },
         ].map(n => (
-          <button key={n.id} onClick={() => setTab(n.id)} style={S.navBtn(tab === n.id)}>
+          <button key={n.id} onClick={() => { setTab(n.id); exitSelectMode(); }} style={S.navBtn(tab === n.id)}>
             <Icon d={n.icon} size={22} color={tab === n.id ? "var(--accent)" : "var(--text-muted)"} />
             {n.label}
           </button>
@@ -1743,7 +1830,7 @@ export default function BudgetTracker() {
       </nav>
 
       {/* [NEW] 위플 가계부 스타일 플로팅 추가 버튼 (FAB) */}
-      {(tab === "home" || tab === "list") && (
+      {(tab === "home" || (tab === "list" && !selectMode)) && (
         <div style={{ position: "fixed", bottom: "calc(90px + env(safe-area-inset-bottom, 0px))", left: 0, right: 0, display: "flex", justifyContent: "center", pointerEvents: "none", zIndex: 150 }}>
           <div style={{ width: "100%", maxWidth: 520, display: "flex", justifyContent: "flex-end", padding: `0 ${GUTTER}px` }}>
             <button
@@ -1759,6 +1846,17 @@ export default function BudgetTracker() {
             </button>
           </div>
         </div>
+      )}
+
+      {selectMode && selectedIds.size > 0 && (
+        <BulkActionBar
+          count={selectedIds.size}
+          subCategoriesFor={getSelectableExpenseCats}
+          onApplyCategory={applyBulkCategory}
+          onDelete={deleteBulk}
+          onCancel={exitSelectMode}
+          busy={bulkBusy}
+        />
       )}
 
       {/* [NEW] Toast */}
