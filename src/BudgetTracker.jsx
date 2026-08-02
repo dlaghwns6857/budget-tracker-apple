@@ -561,13 +561,27 @@ function Calendar({ month, transactions, onDateClick, selectedDate }) {
 
 // ── Modal ──
 function Modal({ open, onClose, title, children, disableClose = false }) {
+  useEffect(() => {
+    if (!open || disableClose || typeof window === "undefined") return undefined;
+    const onKey = (e) => { if (e.key === "Escape") onClose(); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open, disableClose, onClose]);
+
   if (!open) return null;
   return (
     <div style={S.modalOverlay} onClick={disableClose ? undefined : onClose}>
-      <div style={S.modalContent} onClick={e => e.stopPropagation()}>
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 20 }}>
-          <span style={{ fontSize: 19, fontWeight: 700 }}>{title}</span>
-          <button onClick={onClose} style={S.btnGhost} disabled={disableClose}><Icon d={Icons.x} size={22} /></button>
+      <div style={S.modalContent} onClick={e => e.stopPropagation()} role="dialog" aria-modal="true" aria-label={title}>
+        {/* The handle says this sheet is draggable-looking and where its top is,
+            which a flat edge against a blurred backdrop does not. */}
+        <div style={{ display: "flex", justifyContent: "center", paddingBottom: 12 }}>
+          <span style={{ width: 36, height: 4, borderRadius: 999, background: "var(--border-soft)" }} />
+        </div>
+        <div style={S.modalHeader}>
+          <span style={{ fontSize: 19, fontWeight: 800, letterSpacing: -0.3 }}>{title}</span>
+          <button onClick={onClose} style={{ ...S.iconPill, boxShadow: "none", background: "var(--bg-tile)" }} disabled={disableClose} aria-label="닫기">
+            <Icon d={Icons.x} size={17} />
+          </button>
         </div>
         {children}
       </div>
@@ -576,8 +590,14 @@ function Modal({ open, onClose, title, children, disableClose = false }) {
 }
 
 // ── Form Field ──
-function Field({ label, children }) {
-  return <div style={{ marginBottom: 16 }}><label style={S.label}>{label}</label>{children}</div>;
+function Field({ label, hint, children }) {
+  return (
+    <div style={{ marginBottom: 18 }}>
+      <label style={S.label}>{label}</label>
+      {children}
+      {hint && <div style={{ fontSize: 12, color: "var(--text-muted)", marginTop: 6 }}>{hint}</div>}
+    </div>
+  );
 }
 
 // ── [NEW] Amount Input - 자동 콤마 포맷 ──
@@ -2185,8 +2205,7 @@ export default function BudgetTracker() {
         <div style={{ display: "flex", gap: 8, marginBottom: 16 }}>
           {["expense", "income"].map(t => (
             <button key={t} onClick={() => { setFType(t); setFMainCat(t === "expense" ? DEFAULT_EXPENSE_MAIN : DEFAULT_EXPENSE_MAIN); setFCat(""); }} disabled={isSubmittingTx}
-              style={{ ...S.btnSm(fType === t ? (t === "expense" ? "rgba(226,86,77,0.12)" : "rgba(46,158,107,0.12)") : "var(--input-bg)",
-                fType === t ? (t === "expense" ? "var(--expense)" : "var(--income)") : "var(--text-sub)"), flex: 1, padding: "10px 0", fontSize: 15, opacity: isSubmittingTx ? 0.6 : 1, cursor: isSubmittingTx ? "not-allowed" : "pointer" }}>
+              style={{ ...S.typeToggle(fType === t, t), opacity: isSubmittingTx ? 0.6 : 1, cursor: isSubmittingTx ? "not-allowed" : "pointer" }}>
               {t === "expense" ? "지출" : "수입"}
             </button>
           ))}
@@ -2265,8 +2284,7 @@ export default function BudgetTracker() {
         <div style={{ display: "flex", gap: 8, marginBottom: 16 }}>
           {["expense", "income"].map(t => (
             <button key={t} onClick={() => { setRType(t); setRMainCat(t === "expense" ? DEFAULT_EXPENSE_MAIN : DEFAULT_EXPENSE_MAIN); setRCat(""); }}
-              style={{ ...S.btnSm(rType === t ? (t === "expense" ? "rgba(226,86,77,0.12)" : "rgba(46,158,107,0.12)") : "var(--input-bg)",
-                rType === t ? (t === "expense" ? "var(--expense)" : "var(--income)") : "var(--text-sub)"), flex: 1, padding: "10px 0", fontSize: 15 }}>
+              style={S.typeToggle(rType === t, t)}>
               {t === "expense" ? "지출" : "수입"}
             </button>
           ))}
@@ -2366,8 +2384,7 @@ export default function BudgetTracker() {
         <div style={{ display: "flex", gap: 8, marginBottom: 16 }}>
           {["expense", "income"].map(t => (
             <button key={t} onClick={() => setNewCatType(t)}
-              style={{ ...S.btnSm(newCatType === t ? "var(--accent-soft)" : "var(--input-bg)",
-                newCatType === t ? "var(--accent)" : "var(--text-sub)"), flex: 1, padding: "10px 0", fontSize: 15 }}>
+              style={S.typeToggle(newCatType === t, t)}>
               {t === "expense" ? "지출" : "수입"}
             </button>
           ))}

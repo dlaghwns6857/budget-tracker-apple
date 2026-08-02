@@ -123,6 +123,25 @@ export const S = {
     transition: 'background .2s, color .2s',
   }),
 
+  // Expense/income switch. One shape, used by both the transaction and the
+  // recurring sheet, so the two stop drifting apart.
+  typeToggle: (active, kind) => ({
+    flex: 1,
+    padding: '11px 0',
+    borderRadius: 12,
+    border: 'none',
+    fontSize: 15,
+    fontWeight: active ? 700 : 500,
+    cursor: 'pointer',
+    transition: 'background .2s, color .2s',
+    background: active
+      ? (kind === 'expense' ? 'var(--expense-soft)' : 'var(--income-soft)')
+      : 'var(--input-bg)',
+    color: active
+      ? (kind === 'expense' ? 'var(--expense)' : 'var(--income)')
+      : 'var(--text-sub)',
+  }),
+
   // ── Controls ──────────────────────────────────────────────────────
   btn: (bg = 'var(--accent)', color = '#fff') => ({
     background: bg,
@@ -265,6 +284,18 @@ export const S = {
     alignItems: 'flex-end',
     justifyContent: 'center',
   },
+  // Sticky so a long form does not scroll its own title away.
+  modalHeader: {
+    position: 'sticky',
+    top: 0,
+    zIndex: 1,
+    background: 'var(--bg-surface)',
+    display: 'flex',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    gap: 10,
+    paddingBottom: 16,
+  },
   modalContent: {
     background: 'var(--bg-surface)',
     borderRadius: '24px 24px 0 0',
@@ -274,7 +305,7 @@ export const S = {
     overflowY: 'auto',
     overscrollBehavior: 'contain',
     WebkitOverflowScrolling: 'touch',
-    padding: '22px 20px 40px',
+    padding: '12px 20px 40px',
   },
   empty: { textAlign: 'center', padding: '32px 20px', color: 'var(--text-muted)', fontSize: 14 },
 }
