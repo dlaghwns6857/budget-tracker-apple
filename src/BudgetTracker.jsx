@@ -885,6 +885,20 @@ export default function BudgetTracker() {
     setShowTxModal(true);
   };
 
+  // Launched from the home screen shortcut. The parameter is cleared so a
+  // reload later does not reopen the sheet unasked.
+  useEffect(() => {
+    if (typeof window === "undefined" || !loaded) return;
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("action") !== "add") return;
+    params.delete("action");
+    const rest = params.toString();
+    window.history.replaceState({}, "", window.location.pathname + (rest ? `?${rest}` : ""));
+    // Opening the sheet is the whole point of arriving with this parameter.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    openAddTx();
+  }, [loaded]);
+
   useEffect(() => {
     if (!showTxModal) return;
 
@@ -1811,6 +1825,7 @@ export default function BudgetTracker() {
           onToggleHidden={(name) =>
             updateSettings({ hiddenCategories: toggleHidden(name, settings.hiddenCategories || []) })
           }
+          onSetColor={(kind, name, color) => setCategoryColor(kind, name, color)}
           onReparent={(name, main) =>
             updateSettings({
               customCategoryParents: { ...(settings.customCategoryParents || {}), [name]: main },

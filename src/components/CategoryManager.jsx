@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { S } from '../lib/theme.js'
 import {
+  CATEGORY_COLOR_PALETTE,
   DEFAULT_EXPENSE_CATEGORIES,
   DEFAULT_INCOME_CATEGORIES,
   EXPENSE_CATEGORY_TREE,
@@ -59,7 +60,35 @@ function Dot({ color, size = 9 }) {
   )
 }
 
-function Group({ name, items, colors, open, onToggle, onDelete, onToggleHidden, onReparent, mains }) {
+// The swatch was already the thing your eye goes to for a category, so it is
+// also where you change it — rather than a separate control saying "colour".
+function ColorPicker({ current, onPick, onClose }) {
+  return (
+    <div
+      style={{
+        display: 'flex', flexWrap: 'wrap', gap: 8,
+        padding: '10px 2px 12px 19px',
+      }}
+      onClick={(e) => e.stopPropagation()}
+    >
+      {CATEGORY_COLOR_PALETTE.map((color) => (
+        <button
+          key={color}
+          onClick={() => { onPick(color); onClose() }}
+          aria-label={`색상 ${color}`}
+          style={{
+            width: 26, height: 26, borderRadius: 999, background: color,
+            border: color === current ? '3px solid var(--text)' : '2px solid var(--border-soft)',
+            cursor: 'pointer', padding: 0,
+          }}
+        />
+      ))}
+    </div>
+  )
+}
+
+function Group({ name, items, colors, open, onToggle, onDelete, onToggleHidden, onReparent, onSetColor, mains }) {
+  const [editingColor, setEditingColor] = useState(null)
   if (!items.length) return null
   const shownCount = items.filter((item) => !item.hidden).length
   const hiddenCount = items.length - shownCount
@@ -93,7 +122,16 @@ function Group({ name, items, colors, open, onToggle, onDelete, onToggleHidden, 
                 opacity: item.hidden ? 0.45 : 1,
               }}
             >
-              <Dot color={getCategoryColor(item.name, colors)} size={7} />
+              <button
+                onClick={() => setEditingColor((prev) => (prev === item.name ? null : item.name))}
+                aria-label={`${item.name} 색상 바꾸기`}
+                style={{
+                  background: 'none', border: 'none', padding: 4, margin: -4,
+                  cursor: 'pointer', display: 'flex', alignItems: 'center', flexShrink: 0,
+                }}
+              >
+                <Dot color={getCategoryColor(item.name, colors)} size={9} />
+              </button>
               <span style={{
                 flex: 1, minWidth: 0, fontSize: 14, color: 'var(--text-sub)',
                 textDecoration: item.hidden ? 'line-through' : 'none',
@@ -143,6 +181,17 @@ function Group({ name, items, colors, open, onToggle, onDelete, onToggleHidden, 
               )}
             </div>
           ))}
+          {editingColor && (
+            <ColorPicker
+              current={getCategoryColor(editingColor, colors)}
+              onPick={(color) => onSetColor(
+                items.find((i) => i.name === editingColor)?.kind || 'expense',
+                editingColor,
+                color,
+              )}
+              onClose={() => setEditingColor(null)}
+            />
+          )}
         </div>
       )}
     </div>
@@ -150,7 +199,7 @@ function Group({ name, items, colors, open, onToggle, onDelete, onToggleHidden, 
 }
 
 export default function CategoryManager({
-  expCats, incCats, colors, settings, onDelete, onToggleHidden, onReparent,
+  expCats, incCats, colors, settings, onDelete, onToggleHidden, onReparent, onSetColor,
 }) {
   // One open at a time keeps the list short enough to stay oriented in.
   const [openGroup, setOpenGroup] = useState(null)
@@ -195,7 +244,7 @@ export default function CategoryManager({
   const hiddenCount = [...expenseGroups.flatMap((g) => g.items), ...orphans, ...incomeItems]
     .filter((item) => item.hidden).length
 
-  const shared = { colors, onDelete, onToggleHidden, onReparent, mains: EXPENSE_MAIN_CATEGORIES }
+  const shared = { colors, onDelete, onToggleHidden, onReparent, onSetColor, mains: EXPENSE_MAIN_CATEGORIES }
 
   return (
     <div>

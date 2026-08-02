@@ -19,6 +19,17 @@ export default defineConfig({
         orientation: 'portrait',
         background_color: '#ffffff',
         theme_color: '#2DC7B0',
+        // Long-pressing the home screen icon jumps straight to the entry
+        // sheet. iOS reads these from the manifest for installed PWAs.
+        shortcuts: [
+          {
+            name: '지출 추가',
+            short_name: '추가',
+            description: '빠른 입력으로 바로 기록하기',
+            url: '/?action=add',
+            icons: [{ src: 'icons/icon-192.png', sizes: '192x192' }],
+          },
+        ],
         icons: [
           { src: 'icons/icon-192.png', sizes: '192x192', type: 'image/png' },
           { src: 'icons/icon-512.png', sizes: '512x512', type: 'image/png' },
