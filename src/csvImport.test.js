@@ -36,6 +36,7 @@ describe("csv import helpers", () => {
       date: "이용일",
       amount: "이용금액",
       memo: "가맹점명",
+      merchant: "가맹점명",
       type: "이용구분",
       category: "",
     });

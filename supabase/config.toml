@@ -24,3 +24,10 @@ enabled = false
 
 [auth]
 enabled = false
+
+# These endpoints authenticate X-Shortcut-Token before reading any user data.
+[functions.parse-transaction]
+verify_jwt = false
+
+[functions.add-transaction]
+verify_jwt = false
