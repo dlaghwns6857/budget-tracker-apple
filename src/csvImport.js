@@ -4,6 +4,7 @@ const FIELD_KEYWORDS = {
   date: ["date", "날짜", "일자", "거래일", "거래일자", "이용일", "이용일자", "승인일", "승인일자", "매출일", "매출일자"],
   amount: ["amount", "금액", "결제", "출금", "입금", "이용금액", "승인금액", "청구금액", "국내이용금액", "해외이용금액"],
   memo: ["memo", "메모", "내용", "가맹점", "사용처", "상호", "이용처", "가맹점명", "이용가맹점", "적요"],
+  merchant: ["merchant", "상호", "가맹점", "사용처", "이용처"],
   type: ["type", "구분", "수입지출", "이용구분", "승인구분", "취소구분", "상태", "거래구분"],
   category: ["category", "카테고리", "분류", "업종", "업종명"],
 };
@@ -117,7 +118,8 @@ export function guessCsvMapping(fields = []) {
   return {
     date: findField(fields, "date"),
     amount: findField(fields, "amount"),
-    memo: findField(fields, "memo"),
+    memo: fields.find(f => /^(memo|메모|내용|적요)$/i.test(f.trim())) || findField(fields, "memo"),
+    merchant: findField(fields, "merchant"),
     type: findField(fields, "type"),
     category: findField(fields, "category"),
   };
@@ -127,6 +129,7 @@ export function buildCsvPreview(rows, mapping, fallbackYear) {
   return rows
     .map((row, index) => {
       const memo = String(row[mapping.memo] || "").trim();
+      const merchant = String(row[mapping.merchant] || "").trim();
       const rawAmount = stripAmount(row[mapping.amount]);
       const type = inferCsvType(row[mapping.type], rawAmount);
       const amount = Math.abs(rawAmount);
@@ -141,6 +144,7 @@ export function buildCsvPreview(rows, mapping, fallbackYear) {
         ...fields,
         date,
         memo,
+        merchant,
         isRecurring: false,
       };
     })
@@ -154,12 +158,12 @@ export function buildCsvPreview(rows, mapping, fallbackYear) {
  * let the same charge in twice, which is the failure that matters: a card
  * statement re-imported after an edit silently doubles the month.
  */
-export function importKey({ date, amount, memo }) {
+export function importKey({ date, amount, memo, merchant }) {
   const normalizedMemo = String(memo || '')
     .trim()
     .toLowerCase()
     .replace(/\s+/g, ' ')
-  return `${date}|${Number(amount) || 0}|${normalizedMemo}`
+  return `${date}|${Number(amount) || 0}|${normalizedMemo}|${String(merchant || '').trim().toLowerCase()}`
 }
 
 /**

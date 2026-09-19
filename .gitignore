@@ -5,3 +5,6 @@ dist
 .env.local
 .env.production.local
 coverage
+.shortcut-private/
+supabase/.temp/
+supabase/functions/.env

@@ -218,8 +218,9 @@ function TxRow({ tx, colors, onEdit, onDelete, hideDate = false, selectable = fa
           fontSize: 15, fontWeight: 600, color: "var(--text)",
           overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap",
         }}>
-          {tx.memo || subCategory}
+          {tx.merchant || tx.memo || subCategory}
         </div>
+        {tx.merchant && tx.memo && <div style={{ fontSize: 13, color: "var(--text-sub)", marginTop: 3 }}>{tx.memo}</div>}
         {/* One text node, not flex children: separate spans wrapped mid-word
             and made every row a different height. */}
         <div style={{
@@ -713,6 +714,7 @@ export default function BudgetTracker() {
   const [fCat, setFCat] = useState("");
   const [fDate, setFDate] = useState(today());
   const [fMemo, setFMemo] = useState("");
+  const [fMerchant, setFMerchant] = useState("");
   const [showCalc, setShowCalc] = useState(false);
   const [calcExpr, setCalcExpr] = useState("");
   const [txMode, setTxMode] = useState("quick");
@@ -728,7 +730,7 @@ export default function BudgetTracker() {
   const [csvText, setCsvText] = useState("");
   const [csvRows, setCsvRows] = useState([]);
   const [csvFields, setCsvFields] = useState([]);
-  const [csvMapping, setCsvMapping] = useState({ date: "", amount: "", memo: "", type: "", category: "" });
+  const [csvMapping, setCsvMapping] = useState({ date: "", amount: "", merchant: "", memo: "", type: "", category: "" });
   const [restorePreview, setRestorePreview] = useState(null);
   const restoreInputRef = useRef(null);
   // Recurring form
@@ -835,7 +837,7 @@ export default function BudgetTracker() {
       // Case-insensitive: "Netflix" has to find a memo typed "netflix".
       const needle = searchQ.trim().toLowerCase();
       const hit = (value) => Boolean(value) && String(value).toLowerCase().includes(needle);
-      list = list.filter(t => hit(t.category) || hit(t.subCategory) || hit(t.mainCategory) || hit(t.memo));
+      list = list.filter(t => hit(t.category) || hit(t.subCategory) || hit(t.mainCategory) || hit(t.memo) || hit(t.merchant));
     }
     if (filterCategory !== "all") list = list.filter(t => (t.subCategory || t.category) === filterCategory || t.mainCategory === filterCategory);
     if (filterRecurring === "only") list = list.filter(t => t.isRecurring);
@@ -913,17 +915,19 @@ export default function BudgetTracker() {
   const upcomingRecurringTotal = upcomingRecurringExpenses.reduce((sum, item) => sum + item.amount, 0);
 
   // ── Handlers ──
-  const openAddTx = (overrideDate) => {
+  const openAddTx = useCallback((overrideDate) => {
     const safeDate = typeof overrideDate === "string" ? overrideDate : today();
     setEditTx(null);
+    setFMerchant("");
     setFType("expense"); setFAmount(""); setFMainCat(DEFAULT_EXPENSE_MAIN); setFCat(""); setFDate(safeDate); setFMemo("");
     setFAccount(defaultAccount(accounts)?.id || "");
     setQuickText(""); setTxMode("quick");
     setShowTxModal(true);
-  };
+  }, [accounts]);
   const openEditTx = (tx) => {
     const normalized = normalizeRecordCategory(tx);
     setEditTx(tx);
+    setFMerchant(tx.merchant || "");
     setTxMode("manual");
     setFType(normalized.type); setFAmount(String(normalized.amount));
     setFMainCat(normalized.type === "expense" ? normalized.mainCategory : DEFAULT_EXPENSE_MAIN);
@@ -944,7 +948,7 @@ export default function BudgetTracker() {
     // Opening the sheet is the whole point of arriving with this parameter.
     // eslint-disable-next-line react-hooks/set-state-in-effect
     openAddTx();
-  }, [loaded]);
+  }, [loaded, openAddTx]);
 
   useEffect(() => {
     if (!showTxModal) return;
@@ -968,7 +972,7 @@ export default function BudgetTracker() {
 
     setIsSubmittingTx(true);
     try {
-      const draft = { type: fType, amount: amt, ...categoryFields, date: fDate, memo: fMemo, accountId: fAccount || null };
+      const draft = { type: fType, amount: amt, ...categoryFields, date: fDate, merchant: fMerchant.trim(), memo: fMemo, accountId: fAccount || null };
       if (editTx) await updateTransaction({ ...editTx, ...draft });
       else await addTransaction(draft);
 
@@ -979,6 +983,7 @@ export default function BudgetTracker() {
 
       const preservedDate = fDate;
       setFAmount(""); setFCat(""); setFDate(preservedDate); setFMemo("");
+      setFMerchant("");
       window.setTimeout(() => amountInputRef.current?.focus(), 0);
     } finally {
       setIsSubmittingTx(false);
@@ -1402,13 +1407,14 @@ export default function BudgetTracker() {
   // [BUG FIX] CSV 메모 필드 쉼표/따옴표 이스케이프
   const exportCSV = (targetTxs = monthTxs, suffix = month) => {
     const exportTxs = Array.isArray(targetTxs) ? targetTxs : monthTxs;
-    const rows = [["날짜", "유형", "대분류", "세부카테고리", "금액", "메모"]];
+    const rows = [["날짜", "유형", "대분류", "세부카테고리", "금액", "상호", "메모"]];
     exportTxs.forEach(t => rows.push([
       t.date,
       t.type === "income" ? "수입" : "지출",
       csvEscape(t.mainCategory || (t.type === "income" ? "수입" : findMainBySubCategory(t.category) || "")),
       csvEscape(t.subCategory || t.category),
       t.amount,
+      csvEscape(t.merchant || ""),
       csvEscape(t.memo || ""),
     ]));
     const csv = rows.map(r => r.join(",")).join("\n");
@@ -1701,7 +1707,7 @@ export default function BudgetTracker() {
       </div>
       <div style={{ padding: `12px ${GUTTER}px 0`, display: "flex", gap: 8 }}>
         <div style={{ position: "relative", flex: 1 }}>
-          <input style={{ ...S.input, paddingLeft: 36 }} placeholder="메모/카테고리 검색" value={searchQ} onChange={e => setSearchQ(e.target.value)} />
+          <input style={{ ...S.input, paddingLeft: 36 }} placeholder="상호/메모/카테고리 검색" value={searchQ} onChange={e => setSearchQ(e.target.value)} />
           <Icon d={Icons.search} size={16} color="var(--text-muted)" style={{ position: "absolute", left: 12, top: 14 }} />
         </div>
         <select style={{ ...S.select, width: 90 }} value={filterType} onChange={e => setFilterType(e.target.value)}>
@@ -2202,6 +2208,7 @@ export default function BudgetTracker() {
                   ["date", "날짜"],
                   ["amount", "금액"],
                   ["memo", "메모"],
+                  ["merchant", "상호"],
                   ["type", "수입/지출"],
                   ["category", "카테고리"],
                 ].map(([key, label]) => (
@@ -2223,6 +2230,7 @@ export default function BudgetTracker() {
             <div style={{ ...S.cardTitle, marginBottom: 10 }}>미리보기</div>
             {importItems.map((item) => (
               <div key={item.id} style={{ padding: "12px 0", borderBottom: "1px solid var(--border-soft)" }}>
+                {importMode === "csv" && <input aria-label="가져올 상호" placeholder="상호" maxLength={120} style={{ ...S.input, marginBottom: 8 }} value={item.merchant || ""} onChange={e => updateImportItem(item.id, { merchant: e.target.value })} />}
                 <input style={{ ...S.input, marginBottom: 8 }} value={item.memo || item.store || ""} onChange={e => updateImportItem(item.id, { memo: e.target.value, store: e.target.value })} />
                 {importMode === "orders" && <input style={{ ...S.input, marginBottom: 8 }} value={item.menu || ""} onChange={e => updateImportItem(item.id, { menu: e.target.value, memo: `${item.store || ""} / ${e.target.value}` })} />}
                 <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8, marginBottom: 8 }}>
@@ -2429,7 +2437,10 @@ export default function BudgetTracker() {
           </Field>
         )}
         <Field label="메모">
-          <input style={S.input} placeholder="메모 (선택)" value={fMemo} onChange={e => setFMemo(e.target.value)} disabled={isSubmittingTx} />
+          <input style={S.input} maxLength={500} placeholder="콩나물, 두부, 계란 (선택)" value={fMemo} onChange={e => setFMemo(e.target.value)} disabled={isSubmittingTx} />
+        </Field>
+        <Field label="상호">
+          <input style={S.input} aria-label="상호" maxLength={120} placeholder="GS더프레쉬 (선택)" value={fMerchant} onChange={e => setFMerchant(e.target.value)} disabled={isSubmittingTx} />
         </Field>
         {editTx && (
           <ReceiptField
