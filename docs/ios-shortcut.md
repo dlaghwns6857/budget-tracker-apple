@@ -114,6 +114,8 @@ user_id, 계좌 ID, 영수증 경로, Supabase secret key는 절대 전송하지
 
 `npm test`, `npm run test:edge`, `npm run lint`, `npm run build`를 실행합니다. Edge 공용 로직·HTTP 인증/소유자 범위·재전송·CSV/백업을 Vitest로 검증합니다. 실제 운영 검증은 Secret 설정 후: 무토큰/오토큰 각 401 → 합성 OCR parse → 확인된 고유 테스트 거래 add → DB 소유자·null 필드 확인 → 열린 웹앱 반영 및 새로고침 확인 → 생성된 ID의 테스트 거래만 삭제합니다. 실제 지출과 혼동되는 거래를 만들지 마세요.
 
+운영 API 읽기·거부 테스트: `node scripts/smoke-shortcut.mjs`. 명시적으로 테스트 거래 한 건까지 생성하려면 `node scripts/smoke-shortcut.mjs --write`. 후자는 출력된 TEST_ROW_ID를 기록하고 UI 검증 후 해당 테스트 행만 제거해야 합니다. 토큰 파일이 있을 때만 실행합니다.
+
 - 과거 merchant가 null인 행은 자동 추측해 바꾸지 않습니다. 그런 기존 행에 대한 상호 기반 중복 탐지는 제한됩니다.
 - 서로 다른 request_id의 완전히 동시 요청은 사전 중복 조회가 경합할 수 있습니다. 동일 요청 재시도는 기본키로 막습니다. 단축어에서 병렬 등록하지 마세요.
 - 토큰은 본인 한 명을 위한 bearer credential입니다. 토큰을 가진 사람은 지정 소유자의 거래를 추가하고 거래 요약·분류를 볼 수 있으므로 공유하지 마세요.
