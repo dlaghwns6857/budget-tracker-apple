@@ -1046,7 +1046,7 @@ export default function BudgetTracker() {
     const removed = await deleteTransaction(id);
     if (!removed) return;
     setToast({
-      message: "내역이 삭제되었어요",
+      message: removed.recurringId ? "이 회차만 삭제했어요. 고정비 설정은 그대로예요." : "내역이 삭제되었어요",
       undo: () => addTransaction(removed),
     });
   };
@@ -1112,7 +1112,7 @@ export default function BudgetTracker() {
     // Rows already generated for this month keep pointing at the definition
     // being removed, so the user has to say what happens to them.
     const ym = getYM(today());
-    const generated = transactions.filter((t) => t.recurringId === id && getYM(t.date) === ym);
+    const generated = transactions.filter((t) => t.recurringId === id && getYM(t.recurringDate || t.date) === ym);
     const removeGenerated = generated.length > 0 &&
       window.confirm(`이번 달에 생성된 내역 ${generated.length}건도 함께 삭제할까요?
 취소를 누르면 내역은 남습니다.`);
@@ -2260,6 +2260,11 @@ export default function BudgetTracker() {
 
       {/* ── Transaction Modal ── */}
       <Modal open={showTxModal} onClose={() => !isSubmittingTx && setShowTxModal(false)} title={editTx ? "내역 수정" : "내역 추가"} disableClose={isSubmittingTx}>
+        {editTx?.recurringId && (
+          <p style={{ margin: "0 0 14px", fontSize: 14, color: "var(--text-sub)" }}>
+            {Number((editTx.recurringDate || editTx.date).slice(5, 7))}월의 이 내역만 수정해요. 이후 고정비는 기존 설정을 따릅니다.
+          </p>
+        )}
         {!editTx && (
           <div style={{ ...S.segment, margin: "0 0 18px", boxShadow: "none", background: "var(--input-bg)" }}>
             {[["quick", "빠른 입력"], ["manual", "직접 입력"]].map(([id, label]) => (

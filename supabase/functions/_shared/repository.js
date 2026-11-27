@@ -16,8 +16,8 @@ export function createRepository(client) {
       ])
       return { categories, settings: check(metadata)?.value || {} }
     },
-    history: owner => all('transactions', owner, 'id,type,amount,date,merchant,category,sub_category', q => q.order('date', { ascending: false })),
-    sameDay: (owner, date) => all('transactions', owner, 'id,type,amount,date,merchant,category,sub_category', q => q.eq('date', date)),
+    history: owner => all('transactions', owner, 'id,type,amount,date,merchant,category,sub_category', q => q.eq('recurring_skipped', false).order('date', { ascending: false })),
+    sameDay: (owner, date) => all('transactions', owner, 'id,type,amount,date,merchant,category,sub_category', q => q.eq('recurring_skipped', false).eq('date', date)),
     async byId(owner, id) { return check(await client.from('transactions').select('*').eq('user_id', owner).eq('id', id).maybeSingle()) },
     async insert(row) { return check(await client.from('transactions').insert(row).select('*').single()) },
   }
