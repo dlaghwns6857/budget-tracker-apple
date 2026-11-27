@@ -114,6 +114,66 @@ describe('recurring materialisation', () => {
     assert.equal(remote.txSaveMany.mock.calls.length, 0)
   })
 
+  it('keeps a moved monthly occurrence when the app reloads', async () => {
+    const originalDate = `${ym()}-01`
+    const view = await mount({
+      recurring: [rent()],
+      transactions: [{
+        ...rent(), id: 't1', date: originalDate, recurringId: 'rec-rent', isRecurring: true,
+      }],
+    })
+    await act(async () => {
+      await view.result.current.updateTransaction({
+        ...view.result.current.transactions[0], amount: 590000, date: `${ym()}-19`,
+      })
+    })
+    const saved = remote.txSave.mock.calls[0][0]
+    assert.equal(saved.recurringDate, originalDate)
+    assert.equal(saved.amount, 590000)
+    assert.equal(remote.txSaveMany.mock.calls.length, 0)
+    assert.equal(remote.recSave.mock.calls.length, 0)
+    view.unmount()
+
+    const reloaded = await mount({ recurring: [rent()], transactions: [saved] })
+    assert.equal(reloaded.result.current.transactions.length, 1)
+    assert.equal(reloaded.result.current.transactions[0].date, `${ym()}-19`)
+    assert.equal(remote.txSaveMany.mock.calls.length, 0)
+  })
+
+  it('remembers a skipped occurrence through reload and generates the next month', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      vi.setSystemTime(new Date(2026, 10, 27, 12))
+      const view = await mount({
+        recurring: [rent()],
+        transactions: [{
+          ...rent(), id: 't1', date: '2026-11-01', recurringId: 'rec-rent', isRecurring: true,
+        }],
+      })
+      await act(async () => { await view.result.current.deleteTransaction('t1') })
+      assert.equal(view.result.current.transactions.length, 0)
+      const skipped = remote.txSave.mock.calls[0][0]
+      assert.equal(skipped.recurringSkipped, true)
+      assert.equal(skipped.recurringDate, '2026-11-01')
+      assert.equal(remote.txRemove.mock.calls.length, 0)
+      view.unmount()
+
+      const reloaded = await mount({ recurring: [rent()], transactions: [skipped] })
+      assert.equal(reloaded.result.current.transactions.length, 0)
+      assert.equal(remote.txSaveMany.mock.calls.length, 0)
+      reloaded.unmount()
+
+      vi.setSystemTime(new Date(2026, 11, 1, 12))
+      const nextMonth = await mount({ recurring: [rent()], transactions: [skipped] })
+      assert.equal(nextMonth.result.current.transactions[0].date, '2026-12-01')
+      assert.equal(nextMonth.result.current.transactions[0].amount, rent().amount)
+      assert.deepEqual(remote.txSaveMany.mock.calls[0][1], { generate: true })
+      nextMonth.unmount()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('picks up a recurring item added after the monthly pass has run', async () => {
     // A guard that only remembered "this month is done" swallowed these.
     const view = await mount({ recurring: [] })
@@ -273,7 +333,9 @@ describe('undoing a delete', () => {
     })
 
     const restored = view.result.current.transactions.find((t) => t.id === 't1')
+    assert.equal(view.result.current.transactions.length, 1)
     assert.equal(restored.isRecurring, true)
     assert.equal(restored.recurringId, 'rec-rent')
+    assert.equal(remote.txSave.mock.calls.at(-1)[0].recurringSkipped, false)
   })
 })

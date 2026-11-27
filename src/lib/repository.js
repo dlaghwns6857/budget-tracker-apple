@@ -11,6 +11,7 @@ import {
   toTransactionRow,
 } from './mappers.js'
 import { dequeue, enqueue, readCache, readOutbox, writeCache } from './localCache.js'
+import { occurrenceKey } from './recurrence.js'
 
 // PostgREST caps a response at 1000 rows and says nothing about it. Reading a
 // single page and treating it as the whole table is what made rows past the
@@ -73,6 +74,29 @@ async function readSettings() {
   return { ...DEFAULT_SETTINGS, ...(data?.value || {}) }
 }
 
+// A stale server snapshot must not redisplay an offline edit or delete.
+function withPendingWrites(table, rows, toRow, fromRow) {
+  const byId = new Map(rows.map((row) => [row.id, row]))
+  const occurrenceKeys = table === TABLES.transactions
+    ? new Set(rows.filter((row) => row.recurringId).map((row) => occurrenceKey(row.recurringId, row.recurringDate || row.date)))
+    : new Set()
+  for (const entry of readOutbox()) {
+    if (entry.table !== table) continue
+    if (entry.kind === 'delete') {
+      byId.delete(entry.id)
+      continue
+    }
+    const draft = fromRow({ ...(byId.has(entry.id) ? toRow(byId.get(entry.id)) : {}), ...entry.payload })
+    if (entry.kind === 'generate' && occurrenceKeys.has(occurrenceKey(draft.recurringId, draft.recurringDate))) continue
+    byId.set(entry.id, draft)
+  }
+  return Array.from(byId.values())
+}
+
+const overlayTransactions = (rows) => withPendingWrites(TABLES.transactions, rows, toTransactionRow, fromTransactionRow)
+const overlayRecurring = (rows) => withPendingWrites(TABLES.recurring, rows, toRecurringRow, fromRecurringRow)
+  .filter((row) => row.active !== false)
+
 export async function saveSettings(settings) {
   const merged = { ...DEFAULT_SETTINGS, ...settings }
   writeCache(CACHE_KEYS.settings, merged)
@@ -106,8 +130,8 @@ export async function fetchAll() {
     ])
 
     const result = {
-      transactions: txRows.map(fromTransactionRow),
-      recurring: recRows.filter((row) => row.active !== false).map(fromRecurringRow),
+      transactions: overlayTransactions(txRows.map(fromTransactionRow)),
+      recurring: overlayRecurring(recRows.map(fromRecurringRow)),
       expenseCategories: catRows.filter((r) => r.kind === 'expense').map((r) => r.name),
       incomeCategories: catRows.filter((r) => r.kind === 'income').map((r) => r.name),
       categoryColors: catRows.reduce(
@@ -130,8 +154,8 @@ export async function fetchAll() {
 
 function fromCache() {
   return {
-    transactions: readCache(CACHE_KEYS.transactions, []),
-    recurring: readCache(CACHE_KEYS.recurring, []),
+    transactions: overlayTransactions(readCache(CACHE_KEYS.transactions, [])),
+    recurring: overlayRecurring(readCache(CACHE_KEYS.recurring, [])),
     expenseCategories: readCache(CACHE_KEYS.expenseCategories, []),
     incomeCategories: readCache(CACHE_KEYS.incomeCategories, []),
     budgets: readCache(CACHE_KEYS.budgets, {}),
@@ -153,10 +177,12 @@ async function mutate({ table, id, kind, payload }) {
 
   try {
     const query = supabase.from(table)
-    const { error } =
-      kind === 'delete'
-        ? await query.delete().eq('id', id)
-        : await query.upsert(payload, { onConflict: 'id' })
+    let result
+    if (kind === 'delete') result = await query.delete().eq('id', id)
+    else if (kind === 'generate') {
+      result = await query.upsert(payload, { onConflict: 'user_id,recurring_id,recurring_date', ignoreDuplicates: true })
+    } else result = await query.upsert(payload, { onConflict: 'id' })
+    const { error } = result
     if (error) throw error
     dequeue({ table, id, kind })
     return { ok: true }
@@ -189,8 +215,10 @@ export const transactions = {
     }),
   remove: (id) =>
     mutate({ table: TABLES.transactions, id: String(id), kind: 'delete', payload: null }),
-  async saveMany(list) {
-    const results = await Promise.all(list.map((tx) => this.save(tx)))
+  async saveMany(list, { generate = false } = {}) {
+    const results = await Promise.all(list.map((tx) => generate
+      ? mutate({ table: TABLES.transactions, id: String(tx.id), kind: 'generate', payload: toTransactionRow(tx) })
+      : this.save(tx)))
     return {
       ok: results.every((r) => r.ok),
       queued: results.filter((r) => r.queued).length,

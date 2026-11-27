@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import * as repo from '../lib/repository.js'
 import { outboxSize } from '../lib/localCache.js'
 import { datesInMonth, occurrenceKey } from '../lib/recurrence.js'
@@ -40,7 +40,8 @@ const getYM = (date) => date.slice(0, 7)
  */
 export function useBudgetData({ onNotice } = {}) {
   const [loaded, setLoaded] = useState(false)
-  const [transactions, setTransactions] = useState([])
+  const [storedTransactions, setTransactions] = useState([])
+  const transactions = useMemo(() => storedTransactions.filter((tx) => !tx.recurringSkipped), [storedTransactions])
   const [recurring, setRecurring] = useState([])
   const [expCats, setExpCats] = useState(DEFAULT_EXPENSE_CATEGORIES)
   const [incCats, setIncCats] = useState(DEFAULT_INCOME_CATEGORIES)
@@ -50,9 +51,9 @@ export function useBudgetData({ onNotice } = {}) {
   const [accounts, setAccounts] = useState([])
   const [pendingWrites, setPendingWrites] = useState(0)
 
-  const latest = useRef({ transactions: [], recurring: [], budgets: {}, catColors: {}, settings: {}, accounts: [] })
+  const latest = useRef({ transactions: [], storedTransactions: [], recurring: [], budgets: {}, catColors: {}, settings: {}, accounts: [] })
   useEffect(() => {
-    latest.current = { transactions, recurring, budgets, catColors, settings, accounts }
+    latest.current = { transactions, storedTransactions, recurring, budgets, catColors, settings, accounts }
   })
 
   const notify = useRef(onNotice)
@@ -177,18 +178,24 @@ export function useBudgetData({ onNotice } = {}) {
         ...draft,
         id: draft.id || genId(),
         isRecurring: Boolean(draft.isRecurring),
+        recurringSkipped: false,
       })
-      setTransactions((prev) => [...prev, tx])
+      const previous = latest.current.storedTransactions.find((row) => row.id === tx.id)
+      setTransactions((prev) => [...prev.filter((row) => row.id !== tx.id), tx])
       const result = await repo.transactions.save(tx)
-      return settle(result, () => setTransactions((prev) => prev.filter((t) => t.id !== tx.id)), '거래 내역')
+      return settle(result, () => setTransactions((prev) => [
+        ...prev.filter((row) => row.id !== tx.id),
+        ...(previous ? [previous] : []),
+      ]), '거래 내역')
     },
     [settle],
   )
 
   const updateTransaction = useCallback(
     async (tx) => {
-      const next = normalizeRecordCategory(tx)
-      const previous = latest.current.transactions.find((t) => t.id === next.id) || null
+      const previous = latest.current.transactions.find((t) => t.id === tx.id) || null
+      const recurringDate = tx.recurringId ? tx.recurringDate || previous?.recurringDate || previous?.date || tx.date : undefined
+      const next = normalizeRecordCategory({ ...tx, recurringDate })
       setTransactions((prev) => prev.map((t) => (t.id === next.id ? next : t)))
       const result = await repo.transactions.save(next)
       return settle(
@@ -203,26 +210,45 @@ export function useBudgetData({ onNotice } = {}) {
     [settle],
   )
 
+  const deleteRows = useCallback(async (rows, label) => {
+    if (!rows.length) return true
+    const ids = new Set(rows.map((tx) => tx.id))
+    const skipped = new Map(rows.filter((tx) => tx.recurringId).map((tx) => [tx.id, {
+      ...tx,
+      recurringDate: tx.recurringDate || tx.date,
+      recurringSkipped: true,
+    }]))
+    setTransactions((prev) => [...prev.filter((tx) => !ids.has(tx.id)), ...skipped.values()])
+
+    const results = await Promise.all(rows.map((tx) => skipped.has(tx.id)
+      ? repo.transactions.save(skipped.get(tx.id))
+      : repo.transactions.remove(tx.id)))
+    const failed = rows.filter((_, index) => !results[index].ok && !results[index].queued)
+    const failedIds = new Set(failed.map((tx) => tx.id))
+    return settle(
+      { ok: results.every((r) => r.ok), queued: !failed.length && results.some((r) => r.queued) },
+      () => setTransactions((prev) => [...prev.filter((tx) => !failedIds.has(tx.id)), ...failed]),
+      label,
+    )
+  }, [settle])
+
   const deleteTransaction = useCallback(
     async (id) => {
       const removed = latest.current.transactions.find((t) => t.id === id) || null
       if (!removed) return null
-      setTransactions((prev) => prev.filter((t) => t.id !== id))
-      const result = await repo.transactions.remove(id)
-      settle(result, () => setTransactions((prev) => (removed ? [...prev, removed] : prev)), '삭제')
-      return removed
+      return await deleteRows([removed], '삭제') ? removed : null
     },
-    [settle],
+    [deleteRows],
   )
 
   const addTransactions = useCallback(
-    async (drafts) => {
+    async (drafts, { generate = false } = {}) => {
       const list = drafts.map((d) =>
         normalizeRecordCategory({ ...d, id: d.id || genId(), isRecurring: Boolean(d.isRecurring) }),
       )
       if (!list.length) return true
       setTransactions((prev) => [...prev, ...list])
-      const result = await repo.transactions.saveMany(list)
+      const result = await repo.transactions.saveMany(list, { generate })
       const ids = new Set(list.map((t) => t.id))
       return settle(
         result,
@@ -242,7 +268,11 @@ export function useBudgetData({ onNotice } = {}) {
       const before = latest.current.transactions.filter((t) => wanted.has(t.id))
       if (!before.length) return true
 
-      const after = before.map((t) => normalizeRecordCategory({ ...t, ...patch }))
+      const after = before.map((t) => normalizeRecordCategory({
+        ...t,
+        ...patch,
+        recurringDate: t.recurringId ? t.recurringDate || t.date : undefined,
+      }))
       const byId = new Map(after.map((t) => [t.id, t]))
       setTransactions((prev) => prev.map((t) => byId.get(t.id) || t))
 
@@ -261,25 +291,15 @@ export function useBudgetData({ onNotice } = {}) {
     async (ids) => {
       const wanted = new Set(ids)
       const removed = latest.current.transactions.filter((t) => wanted.has(t.id))
-      if (!removed.length) return true
-
-      setTransactions((prev) => prev.filter((t) => !wanted.has(t.id)))
-      const result = await repo.transactions.removeMany(removed.map((t) => t.id))
-      return settle(
-        result,
-        () => setTransactions((prev) => [...prev, ...removed]),
-        `${removed.length}건 삭제`,
-      )
+      return deleteRows(removed, `${removed.length}건 삭제`)
     },
-    [settle],
+    [deleteRows],
   )
 
-  const clearTransactions = useCallback(async () => {
-    const removed = latest.current.transactions
-    setTransactions([])
-    const result = await repo.transactions.removeMany(removed.map((t) => t.id))
-    return settle(result, () => setTransactions(removed), '거래 내역 초기화')
-  }, [settle])
+  const clearTransactions = useCallback(
+    () => deleteRows(latest.current.transactions, '거래 내역 초기화'),
+    [deleteRows],
+  )
 
   // ── Recurring ──────────────────────────────────────────────────────
   const saveRecurring = useCallback(
@@ -312,24 +332,22 @@ export function useBudgetData({ onNotice } = {}) {
       const removed = latest.current.recurring.find((r) => r.id === id) || null
       setRecurring((prev) => prev.filter((r) => r.id !== id))
       const result = await repo.recurring.remove(id)
-      settle(result, () => setRecurring((prev) => (removed ? [...prev, removed] : prev)), '고정비')
+      if (!settle(result, () => setRecurring((prev) => (removed ? [...prev, removed] : prev)), '고정비')) return false
 
       // Rows already written for this month would otherwise keep a recurringId
       // pointing at a definition that no longer exists.
       if (removeGenerated) {
         const ym = getYM(todayStr())
-        const orphans = transactions.filter((t) => t.recurringId === id && getYM(t.date) === ym)
+        const orphans = latest.current.transactions.filter((t) => t.recurringId === id && getYM(t.recurringDate || t.date) === ym)
         if (orphans.length) {
           setTransactions((prev) => prev.filter((t) => !orphans.some((o) => o.id === t.id)))
-          await repo.transactions.removeMany(orphans.map((t) => t.id))
-          refreshPending()
+          const result = await repo.transactions.removeMany(orphans.map((t) => t.id))
+          return settle(result, () => setTransactions((prev) => [...prev, ...orphans]), '이번 달 내역 삭제')
         }
       }
-      applied.current.forEach((key) => {
-        if (key.startsWith(`${id}@`)) applied.current.delete(key)
-      })
+      return true
     },
-    [settle, transactions, refreshPending],
+    [settle],
   )
 
   // Materialise this month's recurring charges exactly once.
@@ -346,20 +364,24 @@ export function useBudgetData({ onNotice } = {}) {
     // One row per occurrence, not per charge. A weekly item lands four or five
     // times in a month, so a recurring id alone can no longer say whether this
     // month is already covered — the date has to be part of the identity.
-    const existing = new Set(
-      transactions
-        .filter((t) => t.recurringId && getYM(t.date) === ym)
-        .map((t) => occurrenceKey(t.recurringId, t.date)),
-    )
+    const existing = new Set()
+    const coveredRules = new Set()
+    storedTransactions.forEach((tx) => {
+      const date = tx.recurringDate || tx.date
+      if (!tx.recurringId || getYM(date) !== ym) return
+      existing.add(occurrenceKey(tx.recurringId, date))
+      coveredRules.add(tx.recurringId)
+    })
 
     const generated = []
     recurring.forEach((r) => {
+      if ((!r.period || r.period === 'monthly' || r.period === 'yearly') && coveredRules.has(r.id)) return
       datesInMonth(r, ym).forEach((date) => {
         const key = occurrenceKey(r.id, date)
         if (existing.has(key) || applied.current.has(key)) return
         applied.current.add(key)
         generated.push({
-          id: genId(),
+          id: `recurring:${key}`,
           type: r.type,
           amount: r.amount,
           category: r.category,
@@ -369,6 +391,7 @@ export function useBudgetData({ onNotice } = {}) {
           memo: r.memo || '',
           isRecurring: true,
           recurringId: r.id,
+          recurringDate: date,
         })
       })
     })
@@ -376,8 +399,8 @@ export function useBudgetData({ onNotice } = {}) {
 
     // Materialising this month's recurring charges is the whole point of this
     // effect; the per-occurrence guard above keeps it to once each.
-    addTransactions(generated)
-  }, [loaded, recurring, transactions, addTransactions])
+    addTransactions(generated, { generate: true })
+  }, [loaded, recurring, storedTransactions, addTransactions])
 
   // ── Categories ─────────────────────────────────────────────────────
   const addCategory = useCallback(
@@ -673,7 +696,8 @@ export function useBudgetData({ onNotice } = {}) {
     async (merged) => {
       const txs = (merged.transactions || []).map(normalizeRecordCategory)
       const recs = (merged.recurring || []).map(normalizeRecordCategory)
-      setTransactions(txs)
+      const restoredIds = new Set(txs.map((tx) => tx.id))
+      setTransactions((prev) => [...prev.filter((tx) => tx.recurringSkipped && !restoredIds.has(tx.id)), ...txs])
       setRecurring(recs)
       setBudgets(normalizeBudgetMap(merged.budgets || {}))
       setExpCats(merged.expenseCategories || DEFAULT_EXPENSE_CATEGORIES)
@@ -717,7 +741,7 @@ export function useBudgetData({ onNotice } = {}) {
   useEffect(() => {
     if (!loaded) return
     repo.cacheSnapshot({
-      transactions,
+      transactions: storedTransactions,
       recurring,
       expenseCategories: expCats,
       incomeCategories: incCats,
@@ -725,7 +749,7 @@ export function useBudgetData({ onNotice } = {}) {
       categoryColors: catColors,
       accounts,
     })
-  }, [loaded, transactions, recurring, expCats, incCats, budgets, catColors, accounts])
+  }, [loaded, storedTransactions, recurring, expCats, incCats, budgets, catColors, accounts])
 
   return {
     loaded,

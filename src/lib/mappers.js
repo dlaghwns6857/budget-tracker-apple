@@ -14,6 +14,8 @@ export const toTransactionRow = (tx) => ({
   merchant: tx.merchant || null,
   is_recurring: Boolean(tx.isRecurring),
   recurring_id: tx.recurringId || null,
+  recurring_date: tx.recurringId ? tx.recurringDate || tx.date : null,
+  recurring_skipped: Boolean(tx.recurringId && tx.recurringSkipped),
   account_id: tx.accountId || null,
   receipt_path: tx.receiptPath || null,
 })
@@ -30,6 +32,8 @@ export const fromTransactionRow = (row) => ({
   merchant: row.merchant || '',
   isRecurring: Boolean(row.is_recurring),
   recurringId: row.recurring_id || undefined,
+  recurringDate: row.recurring_id ? row.recurring_date || row.date : undefined,
+  recurringSkipped: Boolean(row.recurring_skipped),
   accountId: row.account_id || null,
   receiptPath: row.receipt_path || null,
 })
