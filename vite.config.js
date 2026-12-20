@@ -16,9 +16,11 @@ export default defineConfig({
         start_url: '/',
         scope: '/',
         display: 'standalone',
-        orientation: 'portrait',
-        background_color: '#ffffff',
-        theme_color: '#2DC7B0',
+        // iPad is used in both orientations; locking portrait made the home
+        // screen app feel like a stretched phone.
+        orientation: 'any',
+        background_color: '#eaf2f3',
+        theme_color: '#eaf2f3',
         // Long-pressing the home screen icon jumps straight to the entry
         // sheet. iOS reads these from the manifest for installed PWAs.
         shortcuts: [

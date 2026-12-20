@@ -20,18 +20,7 @@ export default function BulkActionBar({
   const subs = subCategoriesFor(main)
 
   return (
-    <div
-      style={{
-        position: 'fixed',
-        bottom: 'calc(env(safe-area-inset-bottom, 8px) + 62px)',
-        left: '50%',
-        transform: 'translateX(-50%)',
-        width: '100%',
-        maxWidth: 520,
-        padding: '0 16px',
-        zIndex: 120,
-      }}
-    >
+    <div className="app-bulk">
       <div
         style={{
           background: 'var(--bg-surface)',
@@ -49,7 +38,7 @@ export default function BulkActionBar({
 
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginBottom: 8 }}>
           <select
-            style={{ ...S.select, fontSize: 13, padding: '10px 12px' }}
+            style={{ ...S.select, padding: '10px 12px' }}
             value={main}
             onChange={(e) => {
               setMain(e.target.value)
@@ -61,7 +50,7 @@ export default function BulkActionBar({
             ))}
           </select>
           <select
-            style={{ ...S.select, fontSize: 13, padding: '10px 12px' }}
+            style={{ ...S.select, padding: '10px 12px' }}
             value={sub}
             onChange={(e) => setSub(e.target.value)}
           >

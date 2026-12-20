@@ -17,6 +17,7 @@ import { activeAccounts, defaultAccount, estimatedBalance } from "./lib/accounts
 import { buildAlerts } from "./lib/alerts.js";
 import { subCategoriesFor, toggleHidden, visible } from "./lib/categoryVisibility.js";
 import { S, GUTTER, rampColor, won, wonPlain } from "./lib/theme.js";
+import { useFormFactor } from "./hooks/useFormFactor.js";
 import {
   CATEGORY_COLORS,
   DEFAULT_EXPENSE_CATEGORIES,
@@ -511,7 +512,7 @@ function Calendar({ month, transactions, onDateClick, selectedDate }) {
   const dayLabels = ["일", "월", "화", "수", "목", "금", "토"];
 
   return (
-    <div style={{ margin: "12px 20px", background: "var(--bg-surface)", borderRadius: 16, border: "1px solid var(--border-soft)", overflow: "hidden", boxShadow: "0 1px 2px rgba(0,0,0,0.04)" }}>
+    <div className="calendar-card" style={{ background: "var(--bg-surface)", borderRadius: 16, border: "1px solid var(--border-soft)", overflow: "hidden", boxShadow: "0 1px 2px rgba(0,0,0,0.04)" }}>
       <div style={{ display: "grid", gridTemplateColumns: "repeat(7, 1fr)", borderBottom: "1px solid var(--border-soft)" }}>
         {dayLabels.map((l, i) => (
           <div key={i} style={{ textAlign: "center", padding: "10px 0 8px", fontSize: 11, fontWeight: 600, color: i === 0 ? "var(--weekend-sun)" : i === 6 ? "var(--weekend-sat)" : "var(--text-muted)" }}>{l}</div>
@@ -528,10 +529,11 @@ function Calendar({ month, transactions, onDateClick, selectedDate }) {
             const dayOfWeek = new Date(y, m - 1, d).getDay();
             return (
               <div key={di} onClick={() => onDateClick && onDateClick(dateStr)}
+                className="calendar-day"
                 style={{
                   padding: "7px 1px 8px", textAlign: "center", cursor: "pointer",
                   background: isSelected ? "var(--accent-soft)" : isToday ? "rgba(45,199,176,0.06)" : "transparent",
-                  borderRadius: 0, minHeight: 56, transition: "background .15s", position: "relative",
+                  borderRadius: 0, transition: "background .15s", position: "relative",
                   borderLeft: isSelected ? "2px solid var(--accent)" : "2px solid transparent",
                 }}>
                 <div style={{
@@ -576,11 +578,11 @@ function Modal({ open, onClose, title, children, disableClose = false }) {
 
   if (!open) return null;
   return (
-    <div style={S.modalOverlay} onClick={disableClose ? undefined : onClose}>
-      <div style={S.modalContent} onClick={e => e.stopPropagation()} role="dialog" aria-modal="true" aria-label={title}>
+    <div className="app-modal-overlay" onClick={disableClose ? undefined : onClose}>
+      <div className="app-modal-sheet" onClick={e => e.stopPropagation()} role="dialog" aria-modal="true" aria-label={title}>
         {/* The handle says this sheet is draggable-looking and where its top is,
             which a flat edge against a blurred backdrop does not. */}
-        <div style={{ display: "flex", justifyContent: "center", paddingBottom: 12 }}>
+        <div className="app-modal-handle">
           <span style={{ width: 36, height: 4, borderRadius: 999, background: "var(--border-soft)" }} />
         </div>
         <div style={S.modalHeader}>
@@ -633,12 +635,10 @@ function Toast({ toast, onHide }) {
 
   if (!toast) return null;
   return (
-    <div style={{
-      position: "fixed", bottom: 90, left: "50%", transform: "translateX(-50%)",
+    <div className="app-toast" style={{
       background: "var(--bg-surface)", border: "1px solid var(--border-soft)",
       borderRadius: 12, padding: "12px 16px", display: "flex", alignItems: "center",
-      gap: 12, zIndex: 300, maxWidth: 320, width: "calc(100% - 40px)",
-      boxShadow: "0 8px 32px rgba(0,0,0,0.4)",
+      gap: 12, boxShadow: "0 8px 32px rgba(0,0,0,0.4)",
     }}>
       <span style={{ flex: 1, fontSize: 14, color: "var(--text)" }}>{toast.message}</span>
       {toast.undo && (
@@ -657,6 +657,7 @@ export default function BudgetTracker() {
     if (typeof window === "undefined") return "light";
     return localStorage.getItem(THEME_KEY) || "light";
   });
+  const { tablet, wide } = useFormFactor();
   const [tab, setTab] = useState("home");
   const [month, setMonth] = useState(getYM(today()));
   const [toastState, setToastState] = useState(null);
@@ -1427,7 +1428,7 @@ export default function BudgetTracker() {
 
   // ── Loading ──
   if (!loaded) return (
-    <div style={{ ...S.root, display: "flex", alignItems: "center", justifyContent: "center" }}>
+    <div className={tablet ? "app-shell is-tablet" : "app-shell"} style={{ ...S.root, display: "flex", alignItems: "center", justifyContent: "center" }}>
       <div style={{ color: "var(--text-sub)", fontSize: 15 }}>데이터 불러오는 중...</div>
     </div>
   );
@@ -1461,6 +1462,69 @@ export default function BudgetTracker() {
     const freeBudget = Math.max(0, totalBudget - summary.expense - summary.pending);
     const dailyBudget = remainingDays > 0 ? Math.floor(freeBudget / remainingDays) : 0;
 
+    const alertsBlock = visibleAlerts.length > 0 && (
+      <div style={{ margin: `12px ${GUTTER}px` }}>
+        {visibleAlerts.map((alert) => {
+          const tone = alert.severity === "high" ? "var(--expense)"
+            : alert.severity === "medium" ? "var(--accent-strong)"
+            : "var(--text-muted)";
+          return (
+            <div
+              key={alert.id}
+              style={{
+                display: "flex", alignItems: "flex-start", gap: 10,
+                background: "var(--bg-surface)", borderRadius: "var(--radius-card)",
+                boxShadow: "var(--shadow-card)", padding: "14px 16px", marginBottom: 8,
+                borderLeft: `3px solid ${tone}`,
+              }}
+            >
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <div style={{ fontSize: 14, fontWeight: 700, color: tone }}>{alert.title}</div>
+                <div style={{ fontSize: 12, color: "var(--text-muted)", marginTop: 3 }}>{alert.detail}</div>
+              </div>
+              <button
+                onClick={() => setDismissedAlerts((prev) => new Set(prev).add(alert.id))}
+                style={{ ...S.btnGhost, padding: 2, flexShrink: 0 }}
+                aria-label="닫기"
+              >
+                <Icon d={Icons.x} size={14} />
+              </button>
+            </div>
+          );
+        })}
+      </div>
+    );
+
+    const accountsBlock = activeAccounts(accounts).length > 0 && (
+      <div style={S.card}>
+        <span style={S.cardTitle}>계좌</span>
+        {activeAccounts(accounts).map((account) => {
+          const est = estimatedBalance(account, transactions, today());
+          return (
+            <div key={account.id} style={{ ...S.row, marginBottom: 6 }}>
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <div style={{ fontSize: 14, fontWeight: 600, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                  {account.name}
+                </div>
+                <div style={{ fontSize: 11, color: "var(--text-muted)", marginTop: 2 }}>
+                  {est.confirmed
+                    ? `${account.balanceAsOf.slice(5)} 확인${est.spent > 0 ? ` · 이후 −${won(est.spent)}` : ""}`
+                    : "잔액 미확인"}
+                </div>
+              </div>
+              {est.confirmed ? (
+                <span style={{ fontSize: 16, fontWeight: 800, whiteSpace: "nowrap", color: est.balance < 0 ? "var(--expense)" : "var(--text)" }}>
+                  {won(est.balance)}
+                </span>
+              ) : (
+                <button onClick={() => openReconcile(account)} style={S.btnSm()}>맞추기</button>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    );
+
     return (
       <>
         <div style={S.header}>
@@ -1475,6 +1539,8 @@ export default function BudgetTracker() {
           <MonthPicker value={month} onChange={(m) => { setMonth(m); setSelectedDate(null); }} />
         </div>
 
+        <div className={wide ? "home-grid" : undefined}>
+        <div>
         <div style={S.card}>
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", marginBottom: 14 }}>
             <span style={{ ...S.cardTitle, marginBottom: 0 }}>한눈에 보기</span>
@@ -1509,68 +1575,8 @@ export default function BudgetTracker() {
           </div>
         </div>
 
-        {visibleAlerts.length > 0 && (
-          <div style={{ margin: `12px ${GUTTER}px` }}>
-            {visibleAlerts.map((alert) => {
-              const tone = alert.severity === "high" ? "var(--expense)"
-                : alert.severity === "medium" ? "var(--accent-strong)"
-                : "var(--text-muted)";
-              return (
-                <div
-                  key={alert.id}
-                  style={{
-                    display: "flex", alignItems: "flex-start", gap: 10,
-                    background: "var(--bg-surface)", borderRadius: "var(--radius-card)",
-                    boxShadow: "var(--shadow-card)", padding: "14px 16px", marginBottom: 8,
-                    borderLeft: `3px solid ${tone}`,
-                  }}
-                >
-                  <div style={{ flex: 1, minWidth: 0 }}>
-                    <div style={{ fontSize: 14, fontWeight: 700, color: tone }}>{alert.title}</div>
-                    <div style={{ fontSize: 12, color: "var(--text-muted)", marginTop: 3 }}>{alert.detail}</div>
-                  </div>
-                  <button
-                    onClick={() => setDismissedAlerts((prev) => new Set(prev).add(alert.id))}
-                    style={{ ...S.btnGhost, padding: 2, flexShrink: 0 }}
-                    aria-label="닫기"
-                  >
-                    <Icon d={Icons.x} size={14} />
-                  </button>
-                </div>
-              );
-            })}
-          </div>
-        )}
-
-        {activeAccounts(accounts).length > 0 && (
-          <div style={S.card}>
-            <span style={S.cardTitle}>계좌</span>
-            {activeAccounts(accounts).map((account) => {
-              const est = estimatedBalance(account, transactions, today());
-              return (
-                <div key={account.id} style={{ ...S.row, marginBottom: 6 }}>
-                  <div style={{ flex: 1, minWidth: 0 }}>
-                    <div style={{ fontSize: 14, fontWeight: 600, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                      {account.name}
-                    </div>
-                    <div style={{ fontSize: 11, color: "var(--text-muted)", marginTop: 2 }}>
-                      {est.confirmed
-                        ? `${account.balanceAsOf.slice(5)} 확인${est.spent > 0 ? ` · 이후 −${won(est.spent)}` : ""}`
-                        : "잔액 미확인"}
-                    </div>
-                  </div>
-                  {est.confirmed ? (
-                    <span style={{ fontSize: 16, fontWeight: 800, whiteSpace: "nowrap", color: est.balance < 0 ? "var(--expense)" : "var(--text)" }}>
-                      {won(est.balance)}
-                    </span>
-                  ) : (
-                    <button onClick={() => openReconcile(account)} style={S.btnSm()}>맞추기</button>
-                  )}
-                </div>
-              );
-            })}
-          </div>
-        )}
+        {!wide && alertsBlock}
+        {!wide && accountsBlock}
 
         <Calendar month={month} transactions={monthTxs} selectedDate={selectedDate} onDateClick={(d) => setSelectedDate(selectedDate === d ? null : d)} />
 
@@ -1590,6 +1596,11 @@ export default function BudgetTracker() {
             )}
           </div>
         )}
+        </div>
+
+        <div>
+        {wide && alertsBlock}
+        {wide && accountsBlock}
 
         <div style={S.card}>
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
@@ -1694,6 +1705,8 @@ export default function BudgetTracker() {
             </span>
           </button>
         </div>
+        </div>
+        </div>
       </>
     );
   };
@@ -1739,12 +1752,12 @@ export default function BudgetTracker() {
       {/* [NEW] 금액 범위 필터 */}
       <div style={{ padding: `8px ${GUTTER}px 0`, display: "flex", gap: 6, alignItems: "center" }}>
         <AmountInput
-          style={{ ...S.input, fontSize: 13, padding: "8px 10px" }}
+          style={{ ...S.input, padding: "8px 10px" }}
           value={minAmt} onChange={setMinAmt}
         />
         <span style={{ color: "var(--text-muted)", flexShrink: 0, fontSize: 13 }}>~</span>
         <AmountInput
-          style={{ ...S.input, fontSize: 13, padding: "8px 10px" }}
+          style={{ ...S.input, padding: "8px 10px" }}
           value={maxAmt} onChange={setMaxAmt}
         />
         <span style={{ color: "var(--text-muted)", flexShrink: 0, fontSize: 13 }}>원</span>
@@ -1881,6 +1894,7 @@ export default function BudgetTracker() {
             <MonthComparison transactions={transactions} month={month} />
           </div>
         </div>
+        <div className={wide ? "stats-pair" : undefined}>
         <div style={S.card}>
           <span style={S.cardTitle}>대분류별 지출 비율</span>
           {expByMainCategory.length > 0 ? <DonutChart data={expByMainCategory} /> : <div style={S.empty}>지출 내역이 없어요</div>}
@@ -1888,6 +1902,7 @@ export default function BudgetTracker() {
         <div style={S.card}>
           <span style={S.cardTitle}>세부카테고리별 지출 비율</span>
           {expByCategory.length > 0 ? <DonutChart data={expByCategory} /> : <div style={S.empty}>지출 내역이 없어요</div>}
+        </div>
         </div>
         <div style={S.card}>
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
@@ -1930,6 +1945,7 @@ export default function BudgetTracker() {
       <div style={S.header}>
         <span style={{ fontSize: 20, fontWeight: 700 }}>설정</span>
       </div>
+      <div className={wide ? "settings-grid" : undefined}>
       <div style={S.card}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
           <div>
@@ -1995,7 +2011,7 @@ export default function BudgetTracker() {
           ))
         }
       </div>
-      <div style={S.card}>
+      <div className="span-all" style={S.card}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
           <span style={{ ...S.cardTitle, marginBottom: 0 }}>카테고리 관리</span>
           <div style={{ display: "flex", gap: 8 }}>
@@ -2087,6 +2103,7 @@ export default function BudgetTracker() {
           </span>
         </button>
       </div>
+      </div>
     </>
   );
 
@@ -2106,20 +2123,51 @@ export default function BudgetTracker() {
   const rCats = rType === "expense" ? getSelectableExpenseCats(rMainCat) : visibleIncCats;
   const budgetCats = getSelectableExpenseCats(budgetMainCat);
 
+  const tabs = [
+    { id: "home", icon: Icons.home, label: "홈" },
+    { id: "list", icon: Icons.list, label: "내역" },
+    { id: "chart", icon: Icons.chart, label: "통계" },
+    { id: "settings", icon: Icons.settings, label: "설정" },
+  ];
+  const shellClass = ["app-shell", tablet ? "is-tablet" : "", wide ? "is-wide" : ""].filter(Boolean).join(" ");
+
   return (
-    <div style={S.root}>
+    <div className={shellClass} style={S.root}>
+      {tablet && (
+        <aside className="app-sidebar">
+          <div className="app-sidebar-brand">가계부</div>
+          <nav className="app-sidebar-nav" aria-label="주요 화면">
+            {tabs.map((n) => (
+              <button
+                key={n.id}
+                type="button"
+                className={tab === n.id ? "app-sidebar-btn is-active" : "app-sidebar-btn"}
+                onClick={() => { setTab(n.id); exitSelectMode(); }}
+              >
+                <Icon d={n.icon} size={22} color={tab === n.id ? "var(--accent)" : "var(--text-muted)"} />
+                {n.label}
+              </button>
+            ))}
+          </nav>
+          <button
+            type="button"
+            className="app-sidebar-add"
+            onClick={() => openAddTx(tab === "home" && selectedDate ? selectedDate : today())}
+          >
+            내역 추가
+          </button>
+        </aside>
+      )}
+
+      <div className="app-main">
       {tab === "home" && renderHome()}
       {tab === "list" && renderList()}
       {tab === "chart" && renderChart()}
       {tab === "settings" && renderSettings()}
+      </div>
 
-      <nav style={S.nav}>
-        {[
-          { id: "home", icon: Icons.home, label: "홈" },
-          { id: "list", icon: Icons.list, label: "내역" },
-          { id: "chart", icon: Icons.chart, label: "통계" },
-          { id: "settings", icon: Icons.settings, label: "설정" },
-        ].map(n => (
+      <nav className="app-tabbar" aria-label="주요 화면">
+        {tabs.map(n => (
           <button key={n.id} onClick={() => { setTab(n.id); exitSelectMode(); }} style={S.navBtn(tab === n.id)}>
             <Icon d={n.icon} size={22} color={tab === n.id ? "var(--accent)" : "var(--text-muted)"} />
             {n.label}
@@ -2129,21 +2177,18 @@ export default function BudgetTracker() {
 
       {/* [NEW] 위플 가계부 스타일 플로팅 추가 버튼 (FAB) */}
       {(tab === "home" || (tab === "list" && !selectMode)) && (
-        <div style={{ position: "fixed", bottom: "calc(90px + env(safe-area-inset-bottom, 0px))", left: 0, right: 0, display: "flex", justifyContent: "center", pointerEvents: "none", zIndex: 150 }}>
-          <div style={{ width: "100%", maxWidth: 520, display: "flex", justifyContent: "flex-end", padding: `0 ${GUTTER}px` }}>
-            <button
-              onClick={() => openAddTx(tab === "home" && selectedDate ? selectedDate : today())}
-              style={{
-                pointerEvents: "auto", width: 56, height: 56, flexShrink: 0,
-                background: "var(--accent)", borderRadius: 18, border: "none", color: "#fff",
-                display: "flex", alignItems: "center", justifyContent: "center",
-                boxShadow: "0 6px 20px var(--accent-soft)", cursor: "pointer", transition: "transform 0.2s"
-              }}
-            >
-              <Icon d={Icons.plus} size={28} />
-            </button>
-          </div>
-        </div>
+        <button
+          className="app-fab"
+          onClick={() => openAddTx(tab === "home" && selectedDate ? selectedDate : today())}
+          aria-label="내역 추가"
+          style={{
+            width: 56, height: 56,
+            background: "var(--accent)", borderRadius: 18, border: "none", color: "#fff",
+            boxShadow: "0 6px 20px var(--accent-soft)", cursor: "pointer",
+          }}
+        >
+          <Icon d={Icons.plus} size={28} />
+        </button>
       )}
 
       {selectMode && selectedIds.size > 0 && (

@@ -2,18 +2,18 @@ import { useEffect, useState } from 'react'
 import { supabase, authRequired } from '../lib/supabaseClient.js'
 
 const wrap = {
-  minHeight: '100vh',
+  minHeight: '100dvh',
   display: 'flex',
   alignItems: 'center',
   justifyContent: 'center',
-  padding: 24,
+  padding: 'max(24px, env(safe-area-inset-top)) 24px max(24px, env(safe-area-inset-bottom))',
   background: 'var(--bg-page)',
   color: 'var(--text)',
   fontFamily: "'Pretendard Variable', 'Apple SD Gothic Neo', -apple-system, sans-serif",
 }
 const card = {
   width: '100%',
-  maxWidth: 360,
+  maxWidth: 420,
   background: 'var(--bg-surface)',
   border: '1px solid var(--border-soft)',
   borderRadius: 16,
@@ -27,7 +27,7 @@ const input = {
   border: '1px solid var(--border-soft)',
   borderRadius: 10,
   color: 'var(--text)',
-  fontSize: 15,
+  fontSize: 16,
   boxSizing: 'border-box',
 }
 const button = {
